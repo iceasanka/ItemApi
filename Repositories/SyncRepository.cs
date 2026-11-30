@@ -152,7 +152,23 @@ namespace ItemApi.Repositories
             try
             {
                 // an empty batch is a heartbeat: it only updates z_tb_Terminal.LastSyncAt
-                return await _context.SyncSalesInvoicesAsync(batch.TerminalId, batch.Invoices);
+                var results = await _context.SyncSalesInvoicesAsync(batch.TerminalId, batch.Invoices);
+
+                // back dated bills (till db U077): kept beside the bill. Never fails the upload - the bill is in already
+                // (no U077 on the back office db yet: logged, the mark is lost for those bills, the bill itself is fine)
+                foreach (var i in batch.Invoices.Where(i => i.BackDatedAt != null))
+                {
+                    try
+                    {
+                        await _context.SaveBackDatedBillAsync(batch.TerminalId, i.InvoiceNo, i.BackDatedAt!.Value,
+                            i.BackDateReason?.Length > 100 ? i.BackDateReason[..100] : i.BackDateReason);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning($"Back dated bill {i.InvoiceNo}: not kept ({ex.Message}) - run U077_BackOffice_BackDatedBills.sql");
+                    }
+                }
+                return results;
             }
             catch (Exception ex)
             {

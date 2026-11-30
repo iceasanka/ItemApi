@@ -164,6 +164,17 @@ namespace ItemApi.Data
                 Tvp("@Payments", "dbo.z_tt_SalesPayment", pays)).ToListAsync();
         }
 
+        // back dated bill (U077): when it was really billed and why - after its upload; a resend is skipped
+        public async Task SaveBackDatedBillAsync(int terminalId, string invoiceNo, DateTime enteredAt, string? reason)
+        {
+            await Database.ExecuteSqlRawAsync(
+                "EXEC dbo.z_sp_SyncBackDatedBill @TerminalId = @TerminalId, @InvoiceNo = @InvoiceNo, @EnteredAt = @EnteredAt, @Reason = @Reason",
+                new SqlParameter("@TerminalId", terminalId),
+                new SqlParameter("@InvoiceNo", SqlDbType.VarChar, 30) { Value = invoiceNo },
+                new SqlParameter("@EnteredAt", SqlDbType.DateTime) { Value = enteredAt },
+                new SqlParameter("@Reason", SqlDbType.NVarChar, 100) { Value = (object?)reason ?? DBNull.Value });
+        }
+
         public async Task<ZReportResult?> SubmitZReportAsync(ZReportSubmit z)
         {
             // column order = dbo.z_tt_ZReportItem
@@ -203,6 +214,16 @@ namespace ItemApi.Data
                 Tvp("@Items", "dbo.z_tt_ZReportItem", items),
                 new SqlParameter("@CardSettlement", SqlDbType.Decimal) { Precision = 18, Scale = 2, Value = Db(z.CardSettlement) }).ToListAsync();
 
+            // the number of a finished Z used again (till db reset / replaced): the proc kept the old Z, so nothing of
+            // this one may go on it
+            if (rows.Count > 0 && await IsOtherZAsync(z))
+            {
+                Serilog.Log.Error("Z number used again: till {TerminalId} sent Z {ZNo} closed {ClosedAt}, but a finished Z with this " +
+                    "number and another closing time is already here. It was NOT saved (totals, counted cash, cash slip) - " +
+                    "was the till database reset or replaced?", z.TerminalId, z.ZNo, z.ClosedAt);
+                return rows.FirstOrDefault();
+            }
+
             // counted cash (U054): stored on the Z the proc just saved; a db without the column skips it
             if (z.CountedCash != null)
                 await Database.ExecuteSqlRawAsync(
@@ -220,12 +241,37 @@ namespace ItemApi.Data
             return rows.FirstOrDefault();
         }
 
+        // Ask after z_sp_SubmitZReport: it stores the Z sent, or keeps a finished (reconciled) one. So another closing
+        // time on the stored Z = a different Z with the same number. A resend of the same Z has the same time (a few
+        // seconds are allowed for the rounding).
+        public async Task<bool> IsOtherZAsync(ZReportSubmit z)
+        {
+            if (z.ClosedAt is not DateTime sent)
+                return false;
+            var stored = (await Database.SqlQueryRaw<DateTime?>(
+                "SELECT ClosedAt AS Value FROM dbo.z_tb_ZReport WHERE TerminalId = @TerminalId AND ZNo = @ZNo",
+                new SqlParameter("@TerminalId", z.TerminalId),
+                new SqlParameter("@ZNo", z.ZNo)).ToListAsync()).FirstOrDefault();
+            return stored is DateTime at && (at - sent).Duration() > TimeSpan.FromSeconds(5);
+        }
+
         // The cheque sheet's day: cash to bank and card sales of every Z of the day (U054). Per Z, the first there is:
         //   1. the Cash Management slip linked to the Z (U055): its cash to bank - the cash that really goes to the bank;
         //   2. counted cash - opening cash when the cashier counted;
         //   3. cash sales + paid in - paid out (what should be in the drawer without the opening cash).
         // ZCount 0 = no Z that day. SlipZCount = Z's with a slip.
-        public async Task<DayTakings> GetDayTakingsAsync(DateTime day, int locationId)
+        public Task<DayTakings> GetDayTakingsAsync(DateTime day, int locationId) =>
+            TakingsAsync("z.LocationId = @LocationId AND z.BusinessDate = @Day",
+                new SqlParameter("@LocationId", locationId),
+                new SqlParameter("@Day", SqlDbType.Date) { Value = day.Date });
+
+        // the same for one Z (WhatsApp message, U080)
+        public Task<DayTakings> GetZTakingsAsync(int terminalId, int zNo) =>
+            TakingsAsync("z.TerminalId = @TerminalId AND z.ZNo = @ZNo",
+                new SqlParameter("@TerminalId", terminalId),
+                new SqlParameter("@ZNo", zNo));
+
+        private async Task<DayTakings> TakingsAsync(string where, params object[] parameters)
         {
             var has = (await Database.SqlQueryRaw<int>(
                 "SELECT CASE WHEN COL_LENGTH('dbo.z_tb_ZReport', 'CountedCash') IS NULL THEN 0 ELSE 1 END + " +
@@ -239,8 +285,8 @@ namespace ItemApi.Data
                 "  ISNULL(SUM(CASE WHEN x.SlipBank IS NOT NULL THEN x.SlipBank " +
                 "                  WHEN x.Counted IS NOT NULL THEN x.Counted - ISNULL(x.Opening, 0) " +
                 "                  ELSE x.CashAmount + ISNULL(x.PaidIn, 0) - ISNULL(x.PaidOut, 0) END), 0) AS BankCash, " +
-                "  SUM(CASE WHEN x.SlipBank IS NULL AND x.Counted IS NOT NULL THEN 1 ELSE 0 END) AS CountedZCount, " +
-                "  SUM(CASE WHEN x.SlipBank IS NOT NULL THEN 1 ELSE 0 END) AS SlipZCount, " +
+                "  ISNULL(SUM(CASE WHEN x.SlipBank IS NULL AND x.Counted IS NOT NULL THEN 1 ELSE 0 END), 0) AS CountedZCount, " +
+                "  ISNULL(SUM(CASE WHEN x.SlipBank IS NOT NULL THEN 1 ELSE 0 END), 0) AS SlipZCount, " +
                 "  ISNULL(SUM(x.CardAmount), 0) AS Card " +
                 $"FROM (SELECT z.CashAmount, z.CardAmount, {counted} AS Counted, {slip} AS SlipBank, " +
                 "             m.Opening, m.PaidIn, m.PaidOut " +
@@ -251,9 +297,7 @@ namespace ItemApi.Data
                 "                  SUM(CASE WHEN Kind = 3 THEN Amount ELSE 0 END) AS PaidOut " +
                 "           FROM dbo.z_tb_CashMovement WHERE Status = 1 GROUP BY TerminalId, ZNo) m " +
                 "       ON m.TerminalId = z.TerminalId AND m.ZNo = z.ZNo " +
-                "WHERE z.LocationId = @LocationId AND z.BusinessDate = @Day) x",
-                new SqlParameter("@LocationId", locationId),
-                new SqlParameter("@Day", SqlDbType.Date) { Value = day.Date }).ToListAsync();
+                $"WHERE {where}) x", parameters).ToListAsync();
             return rows.FirstOrDefault() ?? new DayTakings();
         }
 

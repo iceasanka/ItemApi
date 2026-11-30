@@ -73,6 +73,14 @@ namespace ItemApi.Models
     }
 
     // POST api/OrderList/{id}/Print - on the bill printer (thermal); Spaced = an empty line under each item to write on
+    // Order Lists > WhatsApp > Send: the text sent straight to one of the supplier's phone numbers
+    public class OrderListWhatsAppRequest
+    {
+        public int SuppId { get; set; }
+        public string? Phone { get; set; }
+        public string? Text { get; set; }
+    }
+
     public class OrderListPrintRequest
     {
         public bool Spaced { get; set; } = true;

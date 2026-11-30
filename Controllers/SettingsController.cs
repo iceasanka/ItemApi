@@ -45,8 +45,67 @@ namespace ItemApi.Controllers
                 // the backup folder: a full path on the SQL Server computer
                 if (key == DbBackupService.FolderKey && !string.IsNullOrEmpty(value) && !DbBackupService.FolderOk(value))
                     return BadRequest(new { message = @"Type the full folder path, e.g. D:\Backup or \\server\share\backup." });
+                // the numbers the till balance reports go to (U078)
+                if ((string.Equals(key, WaZSlipService.Phone1Key, StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(key, WaZSlipService.Phone2Key, StringComparison.OrdinalIgnoreCase))
+                    && !string.IsNullOrEmpty(value) && WaZSlipService.Normalize(value) == null)
+                    return BadRequest(new { message = $"'{value}' is not a phone number. Type it like 077 123 4567." });
+                // the group they go to: "<group id>|<name>" (U079)
+                if (string.Equals(key, WaZSlipService.GroupKey, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrEmpty(value) && (value.Length > 200 || WaZSlipService.ParseGroup(value) == null))
+                    return BadRequest(new { message = "Choose the WhatsApp group from the list." });
                 await _settings.SetAsync(key, string.IsNullOrEmpty(value) ? null : request?.Value?.Trim(), Me);
                 return Ok(new { message = "Setting saved." });
+            });
+        }
+
+        public class WaTestRequest
+        {
+            public string? Phone { get; set; }
+            // a group id (from WhatsApp/Groups) instead of a phone number (U079)
+            public string? Group { get; set; }
+        }
+
+        // GET: api/Settings/WhatsApp/Groups → { groups: [{ id, name, canSend, note }], error } — the groups the shop's
+        // WhatsApp number is in (U079). error set = the sender is off / not linked / older.
+        [HttpGet("WhatsApp/Groups")]
+        public async Task<IActionResult> WhatsAppGroups()
+        {
+            return await Run(async () =>
+            {
+                var r = await WhatsAppSender.GetGroupsAsync(HttpContext.RequestAborted);
+                return Ok(new
+                {
+                    groups = r.Groups ?? new List<WhatsAppSender.Group>(),
+                    error = r.Ok ? null : r.Error ?? "The groups could not be read.",
+                });
+            });
+        }
+
+        // POST: api/Settings/WhatsApp/Test { phone } or { group } — a sample till balance picture to the number typed / the
+        // group chosen on the page (it need not be saved, the switch may be off) (U078, U079). 400 = not a number or
+        // group / sender not ready / not on WhatsApp / can't send to the group.
+        [HttpPost("WhatsApp/Test")]
+        public async Task<IActionResult> TestWhatsApp([FromBody] WaTestRequest request)
+        {
+            return await Run(async () =>
+            {
+                if (!string.IsNullOrEmpty(request?.Group))
+                {
+                    if (!WaZSlipService.IsGroup(request.Group))
+                        return BadRequest(new { message = "Choose the WhatsApp group from the list." });
+                    var problem = await WaZSlipService.SendTestAsync(request.Group, HttpContext.RequestAborted);
+                    return problem == null
+                        ? Ok(new { message = "Test sent to the group." })
+                        : BadRequest(new { message = $"Test not sent: {problem}" });
+                }
+                var phone = WaZSlipService.Normalize(request?.Phone);
+                if (phone == null)
+                    return BadRequest(new { message = "Type a phone number like 077 123 4567." });
+                var error = await WaZSlipService.SendTestAsync(phone, HttpContext.RequestAborted);
+                return error == null
+                    ? Ok(new { message = $"Test sent to {phone}." })
+                    : BadRequest(new { message = $"Test not sent: {error}" });
             });
         }
 

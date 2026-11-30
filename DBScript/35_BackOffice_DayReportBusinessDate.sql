@@ -246,10 +246,13 @@ BEGIN
             ORDER BY p.LineNum) AS PayRef,
            CASE WHEN s.Status <> 9 THEN CAST(sg.Sign * pr.CostSum AS DECIMAL(18,2)) END AS Cost,
            CASE WHEN s.Status <> 9 THEN CAST(sg.Sign * (pr.CostedAmount * (1 - sg.DiscShare) - pr.CostSum) AS DECIMAL(18,2)) END AS Profit,
-           CASE WHEN s.Status <> 9 THEN ISNULL(pr.UncostedLines, 0) ELSE 0 END AS UncostedLines
+           CASE WHEN s.Status <> 9 THEN ISNULL(pr.UncostedLines, 0) ELSE 0 END AS UncostedLines,
+           -- back dated bill (U077, table in 48_BackOffice_BackDatedBills.sql): when it was really billed and why
+           bd.EnteredAt AS BackDatedAt, bd.Reason AS BackDateReason
     FROM dbo.z_tb_SalesInvoice s
     JOIN dbo.z_tb_Terminal t ON t.TerminalId = s.TerminalId
     LEFT JOIN dbo.z_tb_User u ON u.LoginName = s.CashierId
+    LEFT JOIN dbo.z_tb_SalesInvoiceBackDate bd ON bd.InvoiceId = s.InvoiceId
     CROSS APPLY (SELECT CASE WHEN s.InvType = 2 THEN -1 ELSE 1 END AS Sign,
                         CASE WHEN s.NetAmount + s.Discount = 0 THEN CAST(0 AS DECIMAL(18,8))
                              ELSE CAST(s.Discount AS DECIMAL(18,8)) / (s.NetAmount + s.Discount) END AS DiscShare) sg

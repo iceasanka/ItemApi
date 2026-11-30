@@ -110,8 +110,43 @@ namespace ItemApi.Data
             return bill;
         }
 
+        // A movement made after its finished (reconciled) Z was closed is of another Z with the same number (till db reset
+        // / replaced): not saved, so the old Z's cash stays right. Both times are the till's clock. Logged as an error.
+        private async Task<List<SyncCashMovement>> WithoutOtherZMovementsAsync(int terminalId, List<SyncCashMovement> rows)
+        {
+            if (rows.Count == 0)
+                return rows;
+            string zNos = string.Join(",", rows.Select(r => r.ZNo).Distinct());   // ints only
+            var closed = (await Database.SqlQueryRaw<ClosedZ>(
+                "SELECT ZNo, ClosedAt FROM dbo.z_tb_ZReport WHERE TerminalId = @TerminalId AND Status = 3 " +
+                $"AND ClosedAt IS NOT NULL AND ZNo IN ({zNos})",
+                new SqlParameter("@TerminalId", terminalId)).ToListAsync()).ToDictionary(z => z.ZNo, z => z.ClosedAt);
+
+            var keep = new List<SyncCashMovement>();
+            foreach (var m in rows)
+            {
+                if (closed.TryGetValue(m.ZNo, out var at) && m.CreatedAt > at.AddSeconds(5))
+                    Serilog.Log.Error("Z number used again: cash movement {MoveId} of till {TerminalId} (Z {ZNo}, kind {Kind}, {Amount}, made " +
+                        "{CreatedAt}) was NOT saved - the Z with this number was closed {ClosedAt}", m.MoveId, terminalId, m.ZNo, m.Kind,
+                        m.Amount, m.CreatedAt, at);
+                else
+                    keep.Add(m);
+            }
+            return keep;
+        }
+
+        private class ClosedZ
+        {
+            public int ZNo { get; set; }
+            public DateTime ClosedAt { get; set; }
+        }
+
         public async Task<SyncCashMovementResult> SyncCashMovementsAsync(int terminalId, List<SyncCashMovement> rows)
         {
+            rows = await WithoutOtherZMovementsAsync(terminalId, rows);
+            if (rows.Count == 0)
+                return new SyncCashMovementResult();
+
             // column order = dbo.z_tt_CashMovement
             var t = new DataTable();
             t.Columns.Add("MoveId", typeof(int));

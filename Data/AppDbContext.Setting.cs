@@ -41,7 +41,10 @@ namespace ItemApi.Data
 
         public async Task<List<SyncSetting>> GetSettingsForSyncAsync()
         {
-            return await Database.SqlQueryRaw<SyncSetting>("EXEC dbo.z_sp_GetSettingsForSync").ToListAsync();
+            var rows = await Database.SqlQueryRaw<SyncSetting>("EXEC dbo.z_sp_GetSettingsForSync").ToListAsync();
+            // the WhatsApp numbers (U078) stay here: api/Sync/Settings is open and the tills don't need them
+            rows.RemoveAll(s => s.SettingKey.StartsWith(ItemApi.Service.WaZSlipService.KeyPrefix, StringComparison.OrdinalIgnoreCase));
+            return rows;
         }
     }
 }

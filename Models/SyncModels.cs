@@ -252,6 +252,9 @@ namespace ItemApi.Models
         public int Status { get; set; }
         // 1 retail, 2 wholesale bill. Tills older than wholesale bills don't send it → retail.
         public int PriceType { get; set; } = 1;
+        // back dated bill (till db U077): when it was really billed (InvDate = the day picked) and why. Null = normal.
+        public DateTime? BackDatedAt { get; set; }
+        public string? BackDateReason { get; set; }
         public List<SyncInvoiceItem> Items { get; set; } = new();
         public List<SyncPayment> Payments { get; set; } = new();
     }

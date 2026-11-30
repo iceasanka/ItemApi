@@ -124,6 +124,40 @@ namespace ItemApi.Controllers
                 }
             });
 
+        // POST: api/OrderList/5/WhatsApp { suppId, phone, text } - sends the list text straight from the shop's WhatsApp
+        // through the local WhatsApp sender (WhatsAppSender/server.js, Service/WhatsAppSender.cs).
+        // Only to one of the supplier's own phone numbers.
+        [HttpPost("{listId:int}/WhatsApp")]
+        public Task<IActionResult> SendWhatsApp(int listId, [FromBody] OrderListWhatsAppRequest r,
+            [FromServices] IConfiguration config) =>
+            Run(async () =>
+            {
+                if (string.IsNullOrWhiteSpace(r?.Text)) return BadRequest(new { message = "The message is empty." });
+                if (!(await _db.OrderListGetAsync()).Any(l => l.ListId == listId))
+                    return NotFound(new { message = "The list is not there any more." });
+
+                var supp = await _db.SupplierEntities.FindAsync(r.SuppId);
+                if (supp == null) return BadRequest(new { message = "Supplier not found." });
+
+                var digits = (string? p) => new string((p ?? "").Where(char.IsDigit).ToArray());
+                var want = digits(r.Phone);
+                var own = new[] { supp.Phone, supp.Phone2, supp.RefPhone, supp.AreaMgrPhone };
+                if (want.Length == 0 || !own.Any(p => digits(p) == want))
+                    return BadRequest(new { message = "That number is not one of the supplier's numbers." });
+
+                var baseUrl = config["WhatsAppSender:BaseUrl"];
+                if (!string.IsNullOrWhiteSpace(baseUrl)) WhatsAppSender.BaseUrl = baseUrl.TrimEnd('/');
+
+                var res = await WhatsAppSender.SendTextAsync(r.Phone!, r.Text!);
+                if (!res.Ok)
+                {
+                    Log.Warning("Order list {ListId} WhatsApp to {Supp} {Phone} failed: {Error}", listId, supp.SuppCode, r.Phone, res.Error);
+                    return BadRequest(new { message = "WhatsApp: " + res.Error });
+                }
+                Log.Information("Order list {ListId} sent on WhatsApp to {Supp} {Phone}", listId, supp.SuppCode, r.Phone);
+                return Ok(new { message = $"Sent to {supp.SuppName} on WhatsApp." });
+            });
+
         private static IEnumerable<string> Wrap(string text, int width)
         {
             text = (text ?? "").Trim();

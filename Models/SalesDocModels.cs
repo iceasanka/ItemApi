@@ -22,6 +22,12 @@ namespace ItemApi.Models
         public string? Phone { get; set; }
         [MaxLength(100)]
         public string? Email { get; set; }
+        // WhatsApp bills (U076): the short name(s) typed in the till's Reference / cheque no box, e.g. "HQ" or
+        // "HQ, HEAD OFFICE" (comma between); a bank transfer / cheque bill with that reference is this customer's
+        [MaxLength(100)]
+        public string? ShortName { get; set; }
+        // auto send this customer's bills on WhatsApp (live / at the set time); manual send works either way
+        public bool WaBills { get; set; }
         // 1 active, 0 deleted
         public int Status { get; set; } = 1;
         [JsonConverter(typeof(LenientUserIdConverter))]

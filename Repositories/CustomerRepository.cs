@@ -21,7 +21,8 @@ namespace ItemApi.Repositories
             var q = _context.Customers.AsNoTracking().Where(c => c.Status == 1);
             var t = (text ?? "").Trim();
             if (t.Length > 0)
-                q = q.Where(c => c.Name.Contains(t) || (c.Phone != null && c.Phone.Contains(t)));
+                q = q.Where(c => c.Name.Contains(t) || (c.Phone != null && c.Phone.Contains(t))
+                                 || (c.ShortName != null && c.ShortName.Contains(t)));
             return await q.OrderBy(c => c.Name).Take(top).ToListAsync();
         }
 
@@ -53,6 +54,8 @@ namespace ItemApi.Repositories
             row.Address = customer.Address;
             row.Phone = customer.Phone;
             row.Email = customer.Email;
+            row.ShortName = customer.ShortName;
+            row.WaBills = customer.WaBills;
             row.UserId = customer.UserId;
             row.UDate = DateTime.Now;
             await _context.SaveChangesAsync();
@@ -75,7 +78,14 @@ namespace ItemApi.Repositories
             c.Address = Blank(c.Address);
             c.Phone = Blank(c.Phone);
             c.Email = Blank(c.Email);
+            // "hq , Head office," -> "HQ, HEAD OFFICE" (the till's reference is matched ignoring case and spaces around)
+            var names = ShortNames(c.ShortName);
+            c.ShortName = names.Count == 0 ? null : string.Join(", ", names);
         }
+
+        // the short names of a customer, upper case, no blanks / repeats
+        public static List<string> ShortNames(string? s) =>
+            (s ?? "").Split(',').Select(x => x.Trim().ToUpperInvariant()).Where(x => x.Length > 0).Distinct().ToList();
 
         private async Task CheckAsync(Customer c, int customerId)
         {
@@ -87,6 +97,21 @@ namespace ItemApi.Repositories
             if (c.Email != null && !c.Email.Contains('@')) throw new SalesDocException("Email is not valid.");
             if (await _context.Customers.AnyAsync(x => x.Status == 1 && x.CustomerId != customerId && x.Name == c.Name))
                 throw new SalesDocException($"A customer named '{c.Name}' already exists.");
+            if (c.ShortName?.Length > 100) throw new SalesDocException("Short name: max 100 characters.");
+            if (c.WaBills && c.Phone == null) throw new SalesDocException("Auto send WhatsApp bills needs a phone number.");
+            var mine = ShortNames(c.ShortName);
+            if (mine.Count > 0)
+            {
+                // a short name belongs to one customer only (else a bill would match two)
+                var others = await _context.Customers.AsNoTracking()
+                    .Where(x => x.Status == 1 && x.CustomerId != customerId && x.ShortName != null)
+                    .Select(x => new { x.Name, x.ShortName }).ToListAsync();
+                foreach (var o in others)
+                {
+                    var same = ShortNames(o.ShortName).Intersect(mine).FirstOrDefault();
+                    if (same != null) throw new SalesDocException($"Short name '{same}' is already used by {o.Name}.");
+                }
+            }
         }
 
         private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

@@ -478,6 +478,16 @@ GO
 IF COL_LENGTH('dbo.zf_tb_InvoiceItem', 'RefLineNum') IS NULL
     ALTER TABLE dbo.zf_tb_InvoiceItem ADD RefLineNum INT NULL;             -- LineNum on that sale bill
 GO
+
+-- Back dated bill (2026-11-27, U077): a sale made earlier but billed now - InvDate is the day picked (with the time it was
+-- made now), the bill stays in the open Z (its cash is in today's drawer). Needs the supervisor PIN, a reason, and the
+-- back office setting Till.BackDateDays (0 = off). NULL = a normal bill.
+IF COL_LENGTH('dbo.zf_tb_Invoice', 'BackDatedAt') IS NULL
+    ALTER TABLE dbo.zf_tb_Invoice ADD BackDatedAt DATETIME NULL;           -- when it was really made (InvDate = the day picked)
+GO
+IF COL_LENGTH('dbo.zf_tb_Invoice', 'BackDateReason') IS NULL
+    ALTER TABLE dbo.zf_tb_Invoice ADD BackDateReason NVARCHAR(100) NULL;
+GO
 -- Exchange (2026-10-26): a SALE bill can carry items brought back from an earlier bill of this till as minus lines
 -- (Qty < 0, RefLineNum = the line given back, zf_tb_Invoice.RefInvoiceNo = that bill). The minus line's Discount
 -- holds its own discount AND its share of the old bill's discount; RefBillDiscount = that share (so the till can
@@ -895,6 +905,9 @@ GO
 --   refund bill (InvType 2). InDiscBase NULL (like exchange lines).
 -- Cash back (U039): a sale (refund lines or an exchange) may come to less than 0 - then its only payment is CASH
 --   of that minus amount, paid out of the drawer (51088 / 51070 otherwise).
+-- Back dated bill (U077): @BackDate = an earlier day (at most Till.BackDateDays back; 0 / no setting = off) and a
+--   @BackDateReason. A plain sale only (no refund lines, no items brought back). InvDate = that day with the time now,
+--   BackDatedAt = now; the bill is in the open Z like any other (its cash is in today's drawer, day end as usual).
 CREATE PROCEDURE dbo.zf_sp_SaveInvoice
     @InvType      INT = 1,            -- 1 sale, 2 refund
     @PriceType    INT = 1,            -- default for lines that don't send their own PriceType (1 retail, 2 wholesale)
@@ -909,13 +922,19 @@ CREATE PROCEDURE dbo.zf_sp_SaveInvoice
     -- from that bill exactly like zf_sp_SaveBillRefund (never more than is left on a line, its share of that
     -- bill's discount). The payments pay the new items less the items brought back.
     @ExchangeRef  VARCHAR(30) = NULL,
-    @Exchange     dbo.zf_tt_RefundLine READONLY
+    @Exchange     dbo.zf_tt_RefundLine READONLY,
+    -- back dated bill (U077): the day the sale was made, and why it is billed now (NULL = today, a normal bill)
+    @BackDate       DATE = NULL,
+    @BackDateReason NVARCHAR(100) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
 
     DECLARE @Seq INT, @TerminalCode VARCHAR(10), @ZNo INT, @Gross DECIMAL(18,2), @Net DECIMAL(18,2), @BillPriceType INT;
+    DECLARE @Now DATETIME, @InvDate DATETIME, @BackDays INT, @BackMsg NVARCHAR(200);
+    SET @Now = GETDATE();
+    SET @InvDate = @Now;
     DECLARE @Lines TABLE (LineNum INT PRIMARY KEY, UnitCost DECIMAL(18,2), Profit DECIMAL(18,2), InDiscountBase BIT, Amount DECIMAL(18,2), MktPrice DECIMAL(18,2),
                           MaxDiscount DECIMAL(18,2));
     -- exchange lines (positive here, saved as minus lines)
@@ -934,6 +953,27 @@ BEGIN
         THROW 51071, 'An exchange is a sale with at least one line brought back.', 1;
     IF EXISTS (SELECT 1 FROM @Exchange WHERE Qty <= 0)
         THROW 51062, 'Refund quantity must be above 0.', 1;
+    IF @BackDate IS NOT NULL
+    BEGIN
+        SET @BackDays = ISNULL((SELECT TOP 1 CASE WHEN Value NOT LIKE N'%[^0-9]%' AND LEN(Value) BETWEEN 1 AND 4
+                                                  THEN CAST(Value AS INT) ELSE 0 END
+                                FROM dbo.zf_tb_Setting WHERE SettingKey = 'Till.BackDateDays'), 0);
+        IF @BackDays <= 0
+            THROW 51090, 'Back dated bills are off (back office Settings > Till > Back dated bill).', 1;
+        IF @InvType <> 1 OR @ExchangeRef IS NOT NULL OR EXISTS (SELECT 1 FROM @Items WHERE Qty < 0)
+            THROW 51091, 'A back dated bill is a sale only - no refund items or items brought back.', 1;
+        IF LTRIM(RTRIM(ISNULL(@BackDateReason, N''))) = N''
+            THROW 51092, 'A back dated bill needs the reason.', 1;
+        IF @BackDate >= CAST(@Now AS DATE) OR @BackDate < DATEADD(DAY, -@BackDays, CAST(@Now AS DATE))
+        BEGIN
+            SET @BackMsg = N'The bill date must be before today and at most ' + CAST(@BackDays AS NVARCHAR(10))
+                         + N' days back. Check the date (and this PC''s clock).';
+            THROW 51093, @BackMsg, 1;
+        END
+        -- that day, with the time it is billed now
+        SET @InvDate = DATEADD(DAY, DATEDIFF(DAY, CAST(@Now AS DATE), @BackDate), @Now);
+        SET @BackDateReason = LTRIM(RTRIM(@BackDateReason));
+    END
     IF @PriceType NOT IN (1, 2)
         THROW 51009, 'PriceType must be 1 (retail) or 2 (wholesale).', 1;
     IF EXISTS (SELECT 1 FROM @Items WHERE PriceType NOT IN (1, 2))
@@ -1138,8 +1178,10 @@ BEGIN
 
         SET @InvoiceNo = @TerminalCode + '-' + RIGHT('00000000' + CAST(@Seq AS VARCHAR(10)), 8);
 
-        INSERT dbo.zf_tb_Invoice (InvoiceNo, InvoiceSeq, ZNo, InvType, InvDate, CashierId, GrossAmount, Discount, NetAmount, Status, PriceType, DiscountPercent, RefInvoiceNo)
-        VALUES (@InvoiceNo, @Seq, @ZNo, @InvType, GETDATE(), @CashierId, @Gross, @Discount, @Net, 1, @BillPriceType, @DiscountPercent, @ExchangeRef);
+        INSERT dbo.zf_tb_Invoice (InvoiceNo, InvoiceSeq, ZNo, InvType, InvDate, CashierId, GrossAmount, Discount, NetAmount, Status, PriceType, DiscountPercent, RefInvoiceNo,
+                                  BackDatedAt, BackDateReason)
+        VALUES (@InvoiceNo, @Seq, @ZNo, @InvType, @InvDate, @CashierId, @Gross, @Discount, @Net, 1, @BillPriceType, @DiscountPercent, @ExchangeRef,
+                CASE WHEN @BackDate IS NOT NULL THEN @Now END, CASE WHEN @BackDate IS NOT NULL THEN @BackDateReason END);
 
         INSERT dbo.zf_tb_InvoiceItem (InvoiceNo, LineNum, ItemId, Qty, UnitPrice, Discount, Amount, LineDescrip, PriceType,
                                       PriceLinkId, UnitCost, MktPrice, InDiscBase)
@@ -1441,7 +1483,8 @@ CREATE PROCEDURE dbo.zf_sp_GetInvoicesByNo
 AS
 BEGIN
     SET NOCOUNT ON;
-    SELECT i.InvoiceNo, i.InvoiceSeq, i.ZNo, i.InvType, i.InvDate, i.CashierId, i.GrossAmount, i.Discount, i.NetAmount, i.Status, i.PriceType
+    SELECT i.InvoiceNo, i.InvoiceSeq, i.ZNo, i.InvType, i.InvDate, i.CashierId, i.GrossAmount, i.Discount, i.NetAmount, i.Status, i.PriceType,
+           i.BackDatedAt, i.BackDateReason   -- back dated bill (U077), NULL = normal
     FROM dbo.zf_tb_Invoice i JOIN @InvoiceNos n ON n.InvoiceNo = i.InvoiceNo ORDER BY i.InvoiceSeq;
 
     SELECT it.InvoiceNo, it.LineNum, it.ItemId, it.Qty, it.UnitPrice, it.Discount, it.Amount, it.LineDescrip, it.PriceType,

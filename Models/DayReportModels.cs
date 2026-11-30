@@ -159,6 +159,9 @@ namespace ItemApi.Models
         public decimal? Cost { get; set; }
         public decimal? Profit { get; set; }
         public int UncostedLines { get; set; }
+        // back dated bill (U077): when it was really billed (InvDate = the day it was dated) and why; null = normal
+        public DateTime? BackDatedAt { get; set; }
+        public string? BackDateReason { get; set; }
     }
 
     // GET api/DayReport/Bill/{invoiceNo} — everything a bill copy shows

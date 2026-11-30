@@ -36,4 +36,11 @@
     <Folder Include="DBScript\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- local Node WhatsApp sender: not part of the API build or publish -->
+    <Compile Remove="WhatsAppSender\**" />
+    <Content Remove="WhatsAppSender\**" />
+    <None Remove="WhatsAppSender\**" />
+  </ItemGroup>
+
 </Project>

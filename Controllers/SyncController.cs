@@ -293,7 +293,7 @@ namespace ItemApi.Controllers
         // POST: api/Sync/Invoices — send up to ~50 at a time; an empty list is a heartbeat
         [AllowAnonymous]
         [HttpPost("Invoices")]
-        public async Task<IActionResult> Invoices([FromBody] SyncInvoiceBatch batch)
+        public async Task<IActionResult> Invoices([FromBody] SyncInvoiceBatch batch, [FromServices] ItemApi.Service.WaBillService waBills)
         {
             if (batch == null || batch.TerminalId <= 0)
                 return BadRequest(new { message = "TerminalId is required." });
@@ -304,6 +304,10 @@ namespace ItemApi.Controllers
 
                 // home page live sales: tell open dashboards to reload. Never fails the upload.
                 var newBills = results.Count(r => r.Result == "Inserted");
+
+                // WhatsApp bills (U076) live send: in the background, only when switched on; never fails the upload
+                if (newBills > 0)
+                    waBills.OnUploaded(results.Where(r => r.Result == "Inserted").Select(r => r.InvoiceNo));
                 if (_livePush && newBills > 0)
                 {
                     try
@@ -443,7 +447,9 @@ namespace ItemApi.Controllers
         // POST: api/Sync/ZReport — Status 3 reconciled; 4 mismatch → resend MissingInvoiceNos, then submit again
         [AllowAnonymous]
         [HttpPost("ZReport")]
-        public async Task<IActionResult> ZReport([FromBody] ZReportSubmit z)
+        public async Task<IActionResult> ZReport([FromBody] ZReportSubmit z, [FromServices] ItemApi.Data.AppDbContext db,
+            [FromServices] ItemApi.Service.WaZSlipService waSlips,
+            [FromServices] Microsoft.Extensions.Options.IOptions<AppSettings> app)
         {
             if (z == null || z.TerminalId <= 0 || z.ZNo <= 0)
                 return BadRequest(new { message = "TerminalId and ZNo are required." });
@@ -459,6 +465,19 @@ namespace ItemApi.Controllers
                 UpdateTakingsSheetLater(z.BusinessDate.Date);
                 if (tillDate != z.BusinessDate.Date)
                     UpdateTakingsSheetLater(tillDate, clearIfNone: true);   // the till's date may have this Z on the sheet
+
+                // cash to bank and card on WhatsApp (U080): only kept here, sent in the background; never fails the Z
+                try
+                {
+                    // not for another Z with the number of a finished one: the figures here are the old Z's
+                    if (await waSlips.TakingsOnAsync() && !await db.IsOtherZAsync(z))
+                        await waSlips.SaveTakingsAsync(z, await db.GetZTakingsAsync(z.TerminalId, z.ZNo),
+                            await db.GetDayTakingsAsync(z.BusinessDate, app.Value.LocationId));
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "Cash to bank / card message of till {TerminalId} Z {ZNo} not kept", z.TerminalId, z.ZNo);
+                }
                 return Ok(result);
             }
             catch (SqlException ex) when (ex.Number >= 50000)
@@ -467,6 +486,37 @@ namespace ItemApi.Controllers
             }
             catch (Exception ex)
             {
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
+        // POST: api/Sync/ZSlips — header X-Terminal-Key (U078): the slips a till made at its day end, for WhatsApp.
+        // Only kept here (sent in the background); switched off or no number = not kept. A resend is skipped.
+        // → { saved }. 404 = a db without U078 (the till keeps them and tries again).
+        [AllowAnonymous]
+        [HttpPost("ZSlips")]
+        public async Task<IActionResult> ZSlips([FromBody] WaZSlipBatch b, [FromServices] ItemApi.Service.WaZSlipService waSlips)
+        {
+            var refused = CheckTerminalKey();
+            if (refused != null)
+                return refused;
+            if (b == null || b.BatchKey == Guid.Empty || b.TerminalId <= 0 || b.ZNo <= 0 || b.TerminalCode?.Length > 20
+                || b.Slips is not { Count: > 0 and <= 10 }
+                || b.Slips.Any(s => s == null || string.IsNullOrWhiteSpace(s.Title) || s.Title.Length > 60 || s.Width is < 16 or > 100
+                                    || s.Lines is not { Count: > 0 and <= 5000 }
+                                    || s.Lines.Any(l => l == null || l.Text?.Length > s.Width)))
+                return BadRequest(new { message = "The day end slips are not valid." });
+            try
+            {
+                return Ok(new { saved = await waSlips.SaveAsync(b) });
+            }
+            catch (SqlException ex) when (ex.Number == 208)
+            {
+                return NotFound(new { message = "The back office can't keep day end slips yet (run U078)." });
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Day end slips of till {TerminalId} Z {ZNo} not kept", b.TerminalId, b.ZNo);
                 return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
             }
         }

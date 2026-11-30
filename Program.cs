@@ -126,6 +126,13 @@ builder.Services.AddScoped<IDayReportRepository, DayReportRepository>();
 builder.Services.AddScoped<IChequePlannerRepository, ChequePlannerRepository>(); // Payments & Cash > Cheque Planner (U048)
 builder.Services.AddSingleton<DbBackupService>(); // Settings > Backup: daily database backup (default 11 PM) - U051
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DbBackupService>());
+// WhatsApp bills (U076): bank transfer / cheque bills to the customer on WhatsApp - manual, live (on upload), at a set time
+var waSenderUrl = builder.Configuration["WhatsAppSender:BaseUrl"];
+if (!string.IsNullOrWhiteSpace(waSenderUrl)) WhatsAppSender.BaseUrl = waSenderUrl.TrimEnd('/');
+builder.Services.AddSingleton<WaBillService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<WaBillService>());
+builder.Services.AddSingleton<WaZSlipService>(); // till day end slips to the numbers on Settings > WhatsApp (U078)
+builder.Services.AddHostedService(sp => sp.GetRequiredService<WaZSlipService>());
 builder.Services.AddScoped<PrinterConfig>(); // Settings > Printers: bill (thermal), general (cheques), sticker - U050
 builder.Services.AddScoped<IExportRepository, ExportRepository>();
 builder.Services.AddScoped<ILabelRepository, LabelRepository>();

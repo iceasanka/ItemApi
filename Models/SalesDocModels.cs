@@ -36,6 +36,15 @@ namespace ItemApi.Models
         public DateTime UDate { get; set; }
     }
 
+    // GET api/Sync/CustomerNames: a customer with a short name ("HQ, HEAD OFFICE" when several), for the till's
+    // payment window - the till keeps the CustomerId on the payment (U081)
+    public class CustomerShortName
+    {
+        public int CustomerId { get; set; }
+        public string ShortName { get; set; } = "";
+        public string Name { get; set; } = "";
+    }
+
     [Table("z_tb_SalesDoc")]
     public class SalesDoc
     {

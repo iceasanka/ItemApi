@@ -26,6 +26,21 @@ namespace ItemApi.Repositories
             return await q.OrderBy(c => c.Name).Take(top).ToListAsync();
         }
 
+        // the active customers with a short name, for the till to pick from. null = a db without U081: nothing may be
+        // picked, the CustomerId could not be kept.
+        public async Task<List<CustomerShortName>?> GetShortNamesAsync()
+        {
+            var ready = await _context.Database.SqlQueryRaw<int>(
+                "SELECT CASE WHEN COL_LENGTH('dbo.z_tb_SalesPayment', 'CustomerId') IS NULL THEN 0 ELSE 1 END AS Value").ToListAsync();
+            if (ready.FirstOrDefault() != 1)
+                return null;
+            return await _context.Customers.AsNoTracking()
+                .Where(c => c.Status == 1 && c.ShortName != null && c.ShortName != "")
+                .OrderBy(c => c.Name)
+                .Select(c => new CustomerShortName { CustomerId = c.CustomerId, ShortName = c.ShortName!, Name = c.Name })
+                .ToListAsync();
+        }
+
         public async Task<Customer?> GetByIdAsync(int customerId)
         {
             return await _context.Customers.AsNoTracking()

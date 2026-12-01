@@ -13,5 +13,9 @@ namespace ItemApi.Interface
         Task<List<DayBankChequeRow>> GetBankChequeAsync(DateTime from, DateTime to, int? terminalId, int? payType, int? status);
         Task<int> SetBankChequeStatusAsync(BankChequeStatusRequest request, int? userId);
         Task<int> SetBankChequeRefAsync(BankChequeRefRequest request, int? userId);
+        Task<List<BankChequeBalance>> GetBankChequeBalancesAsync();
+        Task<BankChequeAccount> GetBankChequeAccountAsync(int customerId);
+        Task<BankChequeReceiveResult> ReceiveBankChequeAsync(BankChequeReceiveRequest request, int? userId);
+        Task CancelBankChequeReceiptAsync(int receiptId, string reason, int? userId);
     }
 }

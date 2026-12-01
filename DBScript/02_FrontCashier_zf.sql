@@ -284,6 +284,9 @@ GO
 IF COL_LENGTH('dbo.zf_tb_InvoicePayment', 'Tendered') IS NULL
     ALTER TABLE dbo.zf_tb_InvoicePayment ADD Tendered DECIMAL(18,2) NULL;  -- cash handed over (Amount + change), for the receipt
 GO
+IF COL_LENGTH('dbo.zf_tb_InvoicePayment', 'CustomerId') IS NULL
+    ALTER TABLE dbo.zf_tb_InvoicePayment ADD CustomerId INT NULL;          -- back office customer, bank transfer / cheque (U081)
+GO
 IF COL_LENGTH('dbo.zf_tb_SuspendedBill', 'DiscountPercent') IS NULL
     ALTER TABLE dbo.zf_tb_SuspendedBill ADD DiscountPercent DECIMAL(5,2) NULL;
 GO
@@ -1491,7 +1494,8 @@ BEGIN
            it.UnitCost   -- back office sales dashboard profit
     FROM dbo.zf_tb_InvoiceItem it JOIN @InvoiceNos n ON n.InvoiceNo = it.InvoiceNo;
 
-    SELECT p.InvoiceNo, p.LineNum, p.PayType, p.Amount, p.RefNo
+    SELECT p.InvoiceNo, p.LineNum, p.PayType, p.Amount, p.RefNo,
+           p.CustomerId   -- bank transfer / cheque: the customer picked (U081), NULL = none
     FROM dbo.zf_tb_InvoicePayment p JOIN @InvoiceNos n ON n.InvoiceNo = p.InvoiceNo;
 END
 GO

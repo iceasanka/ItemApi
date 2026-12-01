@@ -154,6 +154,59 @@ namespace ItemApi.Repositories
             }
         }
 
+        // customer payments and balances (U082)
+        public async Task<List<BankChequeBalance>> GetBankChequeBalancesAsync()
+        {
+            try
+            {
+                return await _context.GetBankChequeBalancesAsync(_locationId);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Error: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<BankChequeAccount> GetBankChequeAccountAsync(int customerId)
+        {
+            try
+            {
+                return await _context.GetBankChequeAccountAsync(customerId, _locationId);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Error: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<BankChequeReceiveResult> ReceiveBankChequeAsync(BankChequeReceiveRequest request, int? userId)
+        {
+            try
+            {
+                return await _context.ReceiveBankChequeAsync(request, _locationId, userId);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Error: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task CancelBankChequeReceiptAsync(int receiptId, string reason, int? userId)
+        {
+            try
+            {
+                await _context.CancelBankChequeReceiptAsync(receiptId, reason, _locationId, userId);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Error: {ex.Message}");
+                throw;
+            }
+        }
+
         public async Task<DayBillDetail?> GetBillAsync(string invoiceNo)
         {
             try

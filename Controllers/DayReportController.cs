@@ -151,7 +151,7 @@ namespace ItemApi.Controllers
             }
         }
 
-        // POST: api/DayReport/BankCheque/Ref { invoiceId, lineNum, refNo } (U074)
+        // POST: api/DayReport/BankCheque/Ref { invoiceId, lineNum, refNo, setCustomer, customerId } (U074, customer U081)
         // Correct the transfer reference / cheque no of one line (empty = none); the change is logged. → { changed }
         [HttpPost("BankCheque/Ref")]
         public async Task<IActionResult> BankChequeRef([FromBody] BankChequeRefRequest request)
@@ -165,6 +165,95 @@ namespace ItemApi.Controllers
             {
                 var me = AuthTokenService.UserId(User);
                 return Ok(new { changed = await _repository.SetBankChequeRefAsync(request, me > 0 ? me : null) });
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 50000)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
+        // GET: api/DayReport/BankCheque/Balances (U082)
+        // Customers with pending bills or payments → [{ customerId, customerName, bills, billsTotal, onAccount, balance }]
+        [HttpGet("BankCheque/Balances")]
+        public async Task<IActionResult> BankChequeBalances()
+        {
+            try
+            {
+                return Ok(await _repository.GetBankChequeBalancesAsync());
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
+        // GET: api/DayReport/BankCheque/Account/1 → { bills: pending, oldest first, receipts: newest first } (U082)
+        [HttpGet("BankCheque/Account/{customerId:int}")]
+        public async Task<IActionResult> BankChequeAccount(int customerId)
+        {
+            try
+            {
+                return Ok(await _repository.GetBankChequeAccountAsync(customerId));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
+        // POST: api/DayReport/BankCheque/Receive
+        //   { customerId, payType, refNo, receivedDate, amount, adjust, note, expectedBalance } (U082)
+        // The customer pays part of the total: whole bills are marked received, oldest first, the rest stays on account;
+        // adjust = a difference closed (note needed). → { receiptId, bills, onAccount, balance }
+        [HttpPost("BankCheque/Receive")]
+        public async Task<IActionResult> BankChequeReceive([FromBody] BankChequeReceiveRequest request)
+        {
+            if (request == null || request.CustomerId <= 0)
+                return BadRequest(new { message = "Pick a customer." });
+            if (request.ReceivedDate == null)
+                return BadRequest(new { message = "Pick the date it was received." });
+            // SQL would round them without a word
+            if (decimal.Round(request.Amount, 2) != request.Amount || decimal.Round(request.Adjust, 2) != request.Adjust)
+                return BadRequest(new { message = "An amount can have 2 decimals." });
+            if (Math.Abs(request.Amount) > 999999999m || Math.Abs(request.Adjust) > 999999999m)
+                return BadRequest(new { message = "The amount is too big." });
+            if (request.RefNo?.Trim().Length > 50)
+                return BadRequest(new { message = "Reference / cheque no: at most 50 letters." });
+            if (request.Note?.Trim().Length > 200)
+                return BadRequest(new { message = "Note: at most 200 letters." });
+
+            try
+            {
+                var me = AuthTokenService.UserId(User);
+                return Ok(await _repository.ReceiveBankChequeAsync(request, me > 0 ? me : null));
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 50000)
+            {
+                return BadRequest(new { message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
+        // POST: api/DayReport/BankCheque/Receipt/5/Cancel { reason } (U082): its bills are pending again
+        [HttpPost("BankCheque/Receipt/{receiptId:int}/Cancel")]
+        public async Task<IActionResult> BankChequeCancelReceipt(int receiptId, [FromBody] BankChequeCancelRequest request)
+        {
+            var reason = request?.Reason?.Trim() ?? "";
+            if (reason.Length is 0 or > 200)
+                return BadRequest(new { message = "Write why the payment is cancelled (at most 200 letters)." });
+
+            try
+            {
+                var me = AuthTokenService.UserId(User);
+                await _repository.CancelBankChequeReceiptAsync(receiptId, reason, me > 0 ? me : null);
+                return Ok(new { message = "Payment cancelled." });
             }
             catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 50000)
             {

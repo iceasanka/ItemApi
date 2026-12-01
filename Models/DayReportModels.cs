@@ -240,6 +240,121 @@ namespace ItemApi.Models
         public string? OrigRefNo { get; set; }
         public string? RefEditedBy { get; set; }
         public DateTime? RefEditedAt { get; set; }
+        // U081: the customer kept on the payment line (z_tb_SalesPayment.CustomerId); null = none picked
+        public int? CustomerId { get; set; }
+        public string? CustomerName { get; set; }
+        // U082: the customer payment that marked the line received; null = marked by hand / pending
+        public int? ReceiptId { get; set; }
+    }
+
+    // ---- customer payments and balances (U082): a customer pays part of the TOTAL of the bills ----
+
+    // GET api/DayReport/BankCheque/Balances: Balance = BillsTotal (pending) - OnAccount; minus = paid more than the bills
+    public class BankChequeBalance
+    {
+        public int CustomerId { get; set; }
+        public string CustomerName { get; set; } = "";
+        public string? ShortName { get; set; }
+        public bool Active { get; set; }
+        public int Bills { get; set; }
+        public decimal BillsTotal { get; set; }
+        public decimal OnAccount { get; set; }
+        public decimal Balance { get; set; }
+    }
+
+    // GET api/DayReport/BankCheque/Account/{customerId}
+    public class BankChequeAccount
+    {
+        public List<BankChequeAccountBill> Bills { get; set; } = new();      // pending, oldest first
+        public List<BankChequeReceipt> Receipts { get; set; } = new();       // newest first, cancelled too
+    }
+
+    public class BankChequeAccountBill
+    {
+        public int InvoiceId { get; set; }
+        public int LineNum { get; set; }
+        public string InvoiceNo { get; set; } = "";
+        public int InvType { get; set; }
+        public DateTime InvDate { get; set; }
+        public int PayType { get; set; }
+        public string? RefNo { get; set; }
+        public decimal Amount { get; set; }     // minus on a refund bill
+    }
+
+    public class BankChequeReceipt
+    {
+        public int ReceiptId { get; set; }
+        public int PayType { get; set; }
+        public string? RefNo { get; set; }
+        public DateTime ReceivedDate { get; set; }
+        public decimal Amount { get; set; }
+        public decimal Adjust { get; set; }         // difference closed
+        public decimal CreditChange { get; set; }   // + kept on account, - taken from it
+        public string? Note { get; set; }
+        public string? UserName { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public int Status { get; set; }             // 1 active, 9 cancelled
+        public string? CancelledBy { get; set; }
+        public DateTime? CancelledAt { get; set; }
+        public string? CancelReason { get; set; }
+        public List<BankChequeReceiptBill> Bills { get; set; } = new();
+    }
+
+    public class BankChequeReceiptBill
+    {
+        public string InvoiceNo { get; set; } = "";
+        public DateTime InvDate { get; set; }
+        public decimal Amount { get; set; }
+    }
+
+    // z_sp_BankChequeReceipts: one row per bill of a payment (no bill = one row with no InvoiceNo)
+    public class BankChequeReceiptRow
+    {
+        public int ReceiptId { get; set; }
+        public int PayType { get; set; }
+        public string? RefNo { get; set; }
+        public DateTime ReceivedDate { get; set; }
+        public decimal Amount { get; set; }
+        public decimal Adjust { get; set; }         // difference closed
+        public decimal CreditChange { get; set; }   // + kept on account, - taken from it
+        public string? Note { get; set; }
+        public string? UserName { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public int Status { get; set; }             // 1 active, 9 cancelled
+        public string? CancelledBy { get; set; }
+        public DateTime? CancelledAt { get; set; }
+        public string? CancelReason { get; set; }
+        public string? InvoiceNo { get; set; }
+        public DateTime? InvDate { get; set; }
+        public decimal? BillAmount { get; set; }
+    }
+
+    // POST api/DayReport/BankCheque/Receive. ExpectedBalance = the balance on the page (changed since = refused)
+    public class BankChequeReceiveRequest
+    {
+        public int CustomerId { get; set; }
+        public int PayType { get; set; }
+        public string? RefNo { get; set; }
+        public DateTime? ReceivedDate { get; set; }
+        public decimal Amount { get; set; }
+        public decimal Adjust { get; set; }
+        public string? Note { get; set; }
+        public decimal ExpectedBalance { get; set; }
+    }
+
+    // Bills = lines marked received; OnAccount / Balance = the customer's after it
+    public class BankChequeReceiveResult
+    {
+        public int ReceiptId { get; set; }
+        public int Bills { get; set; }
+        public decimal OnAccount { get; set; }
+        public decimal Balance { get; set; }
+    }
+
+    // POST api/DayReport/BankCheque/Receipt/{id}/Cancel
+    public class BankChequeCancelRequest
+    {
+        public string? Reason { get; set; }
     }
 
     // POST api/DayReport/BankCheque/Ref (U074): correct the reference / cheque no of one line (empty = none)
@@ -248,6 +363,9 @@ namespace ItemApi.Models
         public int InvoiceId { get; set; }
         public int LineNum { get; set; }
         public string? RefNo { get; set; }
+        // U081: true = also set the customer (null = none); false (an older page) = the customer is kept
+        public bool SetCustomer { get; set; }
+        public int? CustomerId { get; set; }
     }
 
     // POST api/DayReport/BankCheque/Status (U060): the ticked payment lines → received on ReceivedDate, or back to pending

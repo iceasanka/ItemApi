@@ -262,6 +262,30 @@ namespace ItemApi.Controllers
             }
         }
 
+        // GET: api/Sync/CustomerNames   header X-Terminal-Key = Sync:TerminalKey
+        // Till payment window (bank transfer / cheque): the customers to pick (with a short name, U076); the till sends
+        // the CustomerId up with the payment. No phone / address. → [{ customerId, shortName, name }]. 404 = no U081.
+        [AllowAnonymous]
+        [HttpGet("CustomerNames")]
+        public async Task<IActionResult> CustomerNames([FromServices] ICustomerRepository customers)
+        {
+            var refused = CheckTerminalKey();
+            if (refused != null)
+                return refused;
+            try
+            {
+                var rows = await customers.GetShortNamesAsync();
+                return rows == null
+                    ? NotFound(new { message = "The back office cannot keep the customer of a payment yet (run U081)." })
+                    : Ok(rows);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Customer short names for the till failed");
+                return StatusCode(500, new { message = "Internal Server Error" });
+            }
+        }
+
         private IActionResult? CheckTerminalKey()
         {
             if (string.IsNullOrEmpty(_terminalKey))

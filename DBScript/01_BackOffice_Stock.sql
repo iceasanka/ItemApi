@@ -266,6 +266,9 @@ CREATE TABLE dbo.z_tb_SalesPayment (
     CONSTRAINT PK_z_tb_SalesPayment PRIMARY KEY (InvoiceId, LineNum)
 );
 GO
+IF COL_LENGTH('dbo.z_tb_SalesPayment', 'CustomerId') IS NULL
+    ALTER TABLE dbo.z_tb_SalesPayment ADD CustomerId INT NULL;   -- z_tb_Customer, bank transfer / cheque only (U081)
+GO
 
 -- Z report = cashier day end. Till figures + what the server received (Srv*).
 IF OBJECT_ID('dbo.z_tb_ZReport', 'U') IS NULL
@@ -354,6 +357,7 @@ IF TYPE_ID('dbo.z_tt_AdjustmentItem')   IS NOT NULL DROP TYPE dbo.z_tt_Adjustmen
 IF TYPE_ID('dbo.z_tt_SalesInvoice')     IS NOT NULL DROP TYPE dbo.z_tt_SalesInvoice;
 IF TYPE_ID('dbo.z_tt_SalesInvoiceItem') IS NOT NULL DROP TYPE dbo.z_tt_SalesInvoiceItem;
 IF TYPE_ID('dbo.z_tt_SalesPayment')     IS NOT NULL DROP TYPE dbo.z_tt_SalesPayment;
+IF TYPE_ID('dbo.z_tt_SalesPaymentCustomer') IS NOT NULL DROP TYPE dbo.z_tt_SalesPaymentCustomer;
 IF TYPE_ID('dbo.z_tt_ZReportItem')      IS NOT NULL DROP TYPE dbo.z_tt_ZReportItem;
 IF TYPE_ID('dbo.z_tt_LedgerId')         IS NOT NULL DROP TYPE dbo.z_tt_LedgerId;
 GO
@@ -418,6 +422,13 @@ CREATE TYPE dbo.z_tt_SalesPayment AS TABLE (
     PayType    INT           NOT NULL,
     Amount     DECIMAL(18,2) NOT NULL,
     RefNo      VARCHAR(30)   NULL,
+    PRIMARY KEY (InvoiceNo, LineNum)
+);
+GO
+CREATE TYPE dbo.z_tt_SalesPaymentCustomer AS TABLE (
+    InvoiceNo  VARCHAR(30) NOT NULL,
+    LineNum    INT         NOT NULL,
+    CustomerId INT         NOT NULL,
     PRIMARY KEY (InvoiceNo, LineNum)
 );
 GO
@@ -1032,7 +1043,9 @@ CREATE PROCEDURE dbo.z_sp_SyncSalesInvoices
     @TerminalId  INT,
     @Invoices    dbo.z_tt_SalesInvoice READONLY,
     @Items       dbo.z_tt_SalesInvoiceItem READONLY,
-    @Payments    dbo.z_tt_SalesPayment READONLY
+    @Payments    dbo.z_tt_SalesPayment READONLY,
+    -- U081: the customer picked for a bank transfer / cheque line; not sent by an older ItemApi (= empty)
+    @PayCustomers dbo.z_tt_SalesPaymentCustomer READONLY
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -1075,9 +1088,12 @@ BEGIN
         JOIN @Invoices inv ON inv.InvoiceNo = it.InvoiceNo
         LEFT JOIN dbo.z_tb_StockBalance b ON b.LocationId = @LocationId AND b.ItemId = it.ItemId;
 
-        INSERT dbo.z_tb_SalesPayment (InvoiceId, LineNum, PayType, Amount, RefNo)
-        SELECT m.InvoiceId, p.LineNum, p.PayType, p.Amount, p.RefNo
-        FROM @Payments p JOIN @map m ON m.InvoiceNo = p.InvoiceNo;
+        -- a customer id that is not here is left out (never stops the bill)
+        INSERT dbo.z_tb_SalesPayment (InvoiceId, LineNum, PayType, Amount, RefNo, CustomerId)
+        SELECT m.InvoiceId, p.LineNum, p.PayType, p.Amount, p.RefNo, c.CustomerId
+        FROM @Payments p JOIN @map m ON m.InvoiceNo = p.InvoiceNo
+        LEFT JOIN @PayCustomers pc ON pc.InvoiceNo = p.InvoiceNo AND pc.LineNum = p.LineNum AND p.PayType IN (5, 6)
+        LEFT JOIN dbo.z_tb_Customer c ON c.CustomerId = pc.CustomerId;
 
         -- stock: sale -Qty (TxnType 3), refund +Qty (TxnType 4); cancelled invoices don't move stock;
         -- "other item" lines (ItemId 0) are not in the item list, so they have no stock

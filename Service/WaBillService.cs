@@ -11,6 +11,7 @@ using Serilog;
 namespace ItemApi.Service
 {
     // WhatsApp bills (U076): a bill paid by bank transfer (PayType 5) / cheque (6) is sent on WhatsApp to the customer
+    // picked at the till (z_tb_SalesPayment.CustomerId, U081). No customer on the bill (older bills / tills) = the one
     // whose SHORT NAME (Customers page) the cashier typed in the till's Reference / cheque no box (e.g. HQ).
     // Sent through the local WhatsApp sender (WhatsAppSender/server.js, Service/WhatsAppSender.cs) from the shop's number.
     //   manual  - Bank transfer & cheque report: tick bills > WhatsApp (each bill, or one list a customer). Any customer
@@ -92,6 +93,8 @@ namespace ItemApi.Service
             public decimal Bank { get; set; }
             public decimal Cheque { get; set; }
             public List<string> Refs { get; set; } = new();
+            // the customer kept on the bill (U081). Set = only that customer, never one found by the reference
+            public int? LinkedId { get; set; }
             public WaCustomer? Customer { get; set; }
             // the last send of this bill (null = never)
             public DateTime? LastAt { get; set; }
@@ -101,12 +104,13 @@ namespace ItemApi.Service
             public bool EverSent { get; set; }
         }
 
-        // short name -> customer (active customers with a short name)
-        private async Task<Dictionary<string, WaCustomer>> CustomersAsync(SqlConnection con)
+        // the active customers: by id, and by short name (those with one)
+        private async Task<(Dictionary<int, WaCustomer> ById, Dictionary<string, WaCustomer> ByName)> CustomersAsync(SqlConnection con)
         {
+            var byId = new Dictionary<int, WaCustomer>();
             var map = new Dictionary<string, WaCustomer>(StringComparer.OrdinalIgnoreCase);
             await using var cmd = new SqlCommand(
-                "SELECT CustomerId, Name, Phone, WaBills, ShortName FROM dbo.z_tb_Customer WHERE Status = 1 AND ShortName IS NOT NULL", con);
+                "SELECT CustomerId, Name, Phone, WaBills, ShortName FROM dbo.z_tb_Customer WHERE Status = 1", con);
             await using var r = await cmd.ExecuteReaderAsync();
             while (await r.ReadAsync())
             {
@@ -115,9 +119,10 @@ namespace ItemApi.Service
                     CustomerId = r.GetInt32(0), Name = r.GetString(1),
                     Phone = r.IsDBNull(2) ? null : r.GetString(2).Trim(), Auto = r.GetBoolean(3),
                 };
-                foreach (var n in CustomerRepository.ShortNames(r.GetString(4))) map.TryAdd(n, c);
+                byId[c.CustomerId] = c;
+                foreach (var n in CustomerRepository.ShortNames(r.IsDBNull(4) ? null : r.GetString(4))) map.TryAdd(n, c);
             }
-            return map;
+            return (byId, map);
         }
 
         // bank transfer / cheque bills (not voided) of this location: by id, by bill no or by date range
@@ -146,7 +151,7 @@ namespace ItemApi.Service
             if (to != null) { where.Append(" AND s.InvDate < @To"); cmd.Parameters.AddWithValue("@To", to.Value); }
 
             cmd.CommandText =
-                "SELECT s.InvoiceId, s.InvoiceNo, s.InvDate, s.InvType, s.NetAmount, p.PayType, p.Amount, LTRIM(RTRIM(ISNULL(p.RefNo, ''))) " +
+                "SELECT s.InvoiceId, s.InvoiceNo, s.InvDate, s.InvType, s.NetAmount, p.PayType, p.Amount, LTRIM(RTRIM(ISNULL(p.RefNo, ''))), p.CustomerId " +
                 "FROM dbo.z_tb_SalesInvoice s JOIN dbo.z_tb_SalesPayment p ON p.InvoiceId = s.InvoiceId " +
                 $"WHERE {where} ORDER BY s.InvDate, s.InvoiceId, p.LineNum";
             var bills = new Dictionary<int, WaBill>();
@@ -164,12 +169,14 @@ namespace ItemApi.Service
                     if (Convert.ToInt32(r.GetValue(5)) == 5) b.Bank += amount; else b.Cheque += amount;
                     var reference = r.GetString(7).ToUpperInvariant();
                     if (reference.Length > 0 && !b.Refs.Contains(reference)) b.Refs.Add(reference);
+                    if (b.LinkedId == null && !r.IsDBNull(8)) b.LinkedId = r.GetInt32(8);
                 }
             if (bills.Count == 0) return new();
 
-            var customers = await CustomersAsync(con);
+            var (byId, byName) = await CustomersAsync(con);
             foreach (var b in bills.Values)
-                b.Customer = b.Refs.Select(x => customers.GetValueOrDefault(x)).FirstOrDefault(c => c != null);
+                b.Customer = b.LinkedId != null ? byId.GetValueOrDefault(b.LinkedId.Value)
+                    : b.Refs.Select(x => byName.GetValueOrDefault(x)).FirstOrDefault(c => c != null);
 
             // last send + ever sent ok
             var t2 = new DataTable(); t2.Columns.Add("Id", typeof(int));
@@ -286,7 +293,8 @@ namespace ItemApi.Service
             foreach (var b in bills.Where(b => b.Customer == null))
             {
                 skipped++;
-                notes.Add(b.Refs.Count == 0 ? $"{b.InvoiceNo}: no reference on the bill"
+                notes.Add(b.LinkedId != null ? $"{b.InvoiceNo}: the bill's customer was deleted"
+                    : b.Refs.Count == 0 ? $"{b.InvoiceNo}: no reference on the bill"
                     : $"{b.InvoiceNo}: no customer with short name {string.Join(", ", b.Refs)}");
             }
             foreach (var g in bills.Where(b => b.Customer != null).GroupBy(b => b.Customer!.CustomerId))

@@ -8,7 +8,8 @@
                     z_tb_ScaleExportItem (scale "last exported" snapshot)
      stock          z_tb_StockLedger, z_tb_StockBalance, z_tb_StockAdjustment(+Item), z_tb_StockBatch(+Move) - cost
                     batches, switched on again (z_tb_System.StockBatchAt) as the ledger is empty
-     till uploads   z_tb_SalesInvoice(+Item, z_tb_SalesPayment), z_tb_ZReport(+Item)
+     till uploads   z_tb_SalesInvoice(+Item, z_tb_SalesPayment), z_tb_ZReport(+Item), and what was received for the bills:
+                    z_tb_BankChequeStatus, z_tb_BankChequeRefEdit, customer payments z_tb_BankChequeReceipt(+Line)
      documents      z_tb_SalesDoc(+Item) — quotations / invoices; their numbers start again at QT000001 / INV000001
      GRN            z_tb_TempPurchase, z_tb_TempPurchaseSummary (GRN / PRN documents and drafts)
    and resets their id counters, so the first new item is ItemId 1.
@@ -63,6 +64,11 @@ BEGIN
         END
         DELETE FROM dbo.z_tb_StockAdjustmentItem;
         DELETE FROM dbo.z_tb_StockAdjustment;
+        -- the bill ids start again: old rows would belong to new bills (U060, U074, U082)
+        IF OBJECT_ID('dbo.z_tb_BankChequeReceiptLine', 'U') IS NOT NULL DELETE FROM dbo.z_tb_BankChequeReceiptLine;
+        IF OBJECT_ID('dbo.z_tb_BankChequeReceipt', 'U') IS NOT NULL DELETE FROM dbo.z_tb_BankChequeReceipt;
+        IF OBJECT_ID('dbo.z_tb_BankChequeRefEdit', 'U') IS NOT NULL DELETE FROM dbo.z_tb_BankChequeRefEdit;
+        IF OBJECT_ID('dbo.z_tb_BankChequeStatus', 'U') IS NOT NULL DELETE FROM dbo.z_tb_BankChequeStatus;
         DELETE FROM dbo.z_tb_SalesInvoiceItem;
         DELETE FROM dbo.z_tb_SalesPayment;
         DELETE FROM dbo.z_tb_SalesInvoice;

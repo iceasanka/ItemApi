@@ -146,6 +146,12 @@ namespace ItemApi.Data
             pays.Columns.Add("Amount", typeof(decimal));
             pays.Columns.Add("RefNo", typeof(string));
 
+            // column order = dbo.z_tt_SalesPaymentCustomer (U081)
+            var custs = new DataTable();
+            custs.Columns.Add("InvoiceNo", typeof(string));
+            custs.Columns.Add("LineNum", typeof(int));
+            custs.Columns.Add("CustomerId", typeof(int));
+
             foreach (var i in invoices)
             {
                 inv.Rows.Add(i.InvoiceNo, i.InvoiceSeq, i.ZNo, i.InvType, i.InvDate, Db(i.CashierId),
@@ -153,15 +159,29 @@ namespace ItemApi.Data
                 foreach (var it in i.Items)
                     items.Rows.Add(i.InvoiceNo, it.LineNum, it.ItemId, it.Qty, it.UnitPrice, it.Discount, it.Amount, Db(it.LineDescrip), Db(it.PriceType), Db(it.UnitCost));
                 foreach (var p in i.Payments)
+                {
                     pays.Rows.Add(i.InvoiceNo, p.LineNum, p.PayType, p.Amount, Db(p.RefNo));
+                    if (p.CustomerId != null)
+                        custs.Rows.Add(i.InvoiceNo, p.LineNum, p.CustomerId.Value);
+                }
             }
 
-            return await Database.SqlQueryRaw<SyncInvoiceResult>(
-                "EXEC dbo.z_sp_SyncSalesInvoices @TerminalId = @TerminalId, @Invoices = @Invoices, @Items = @Items, @Payments = @Payments",
+            var sql = "EXEC dbo.z_sp_SyncSalesInvoices @TerminalId = @TerminalId, @Invoices = @Invoices, @Items = @Items, @Payments = @Payments";
+            var args = new List<object>
+            {
                 new SqlParameter("@TerminalId", terminalId),
                 Tvp("@Invoices", "dbo.z_tt_SalesInvoice", inv),
                 Tvp("@Items", "dbo.z_tt_SalesInvoiceItem", items),
-                Tvp("@Payments", "dbo.z_tt_SalesPayment", pays)).ToListAsync();
+                Tvp("@Payments", "dbo.z_tt_SalesPayment", pays),
+            };
+            // the customers go in the same transaction as the bills: a bill is uploaded once, so they must not be lost.
+            // Sent only when there are any, so bills without one still come in on a db without U081.
+            if (custs.Rows.Count > 0)
+            {
+                sql += ", @PayCustomers = @PayCustomers";
+                args.Add(Tvp("@PayCustomers", "dbo.z_tt_SalesPaymentCustomer", custs));
+            }
+            return await Database.SqlQueryRaw<SyncInvoiceResult>(sql, args.ToArray()).ToListAsync();
         }
 
         // back dated bill (U077): when it was really billed and why - after its upload; a resend is skipped

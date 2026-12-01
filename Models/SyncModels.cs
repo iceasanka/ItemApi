@@ -284,6 +284,8 @@ namespace ItemApi.Models
         public decimal Amount { get; set; }
         [MaxLength(30)]
         public string? RefNo { get; set; }
+        // bank transfer / cheque: the customer picked at the till (U081); null = none, or an older till
+        public int? CustomerId { get; set; }
     }
 
     // One per invoice sent. The till marks BOTH "Inserted" and "Duplicate" as synced.

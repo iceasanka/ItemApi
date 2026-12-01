@@ -62,13 +62,77 @@ namespace ItemApi.Data
         // correct the reference / cheque no of one bank transfer / cheque line (U074) → 1 changed, 0 same as before
         public async Task<int> SetBankChequeRefAsync(BankChequeRefRequest req, int locationId, int? userId) =>
             (await Database.SqlQueryRaw<BankChequeStatusResult>(
-                "EXEC dbo.z_sp_BankChequeSetRef @InvoiceId = @InvoiceId, @LineNum = @LineNum, @RefNo = @RefNo, @UserId = @UserId, @LocationId = @LocationId",
+                "EXEC dbo.z_sp_BankChequeSetRef @InvoiceId = @InvoiceId, @LineNum = @LineNum, @RefNo = @RefNo, @UserId = @UserId, @LocationId = @LocationId, " +
+                "@SetCustomer = @SetCustomer, @CustomerId = @CustomerId",
+                new SqlParameter("@SetCustomer", SqlDbType.Bit) { Value = req.SetCustomer },
+                new SqlParameter("@CustomerId", SqlDbType.Int) { Value = (object?)req.CustomerId ?? DBNull.Value },
                 new SqlParameter("@InvoiceId", req.InvoiceId),
                 new SqlParameter("@LineNum", req.LineNum),
                 new SqlParameter("@RefNo", SqlDbType.VarChar, 30) { Value = (object?)req.RefNo?.Trim() ?? DBNull.Value },
                 new SqlParameter("@UserId", SqlDbType.Int) { Value = (object?)userId ?? DBNull.Value },
                 new SqlParameter("@LocationId", locationId))
                 .ToListAsync()).FirstOrDefault()?.Changed ?? 0;
+
+        // ---- customer payments and balances (U082) ----
+
+        public Task<List<BankChequeBalance>> GetBankChequeBalancesAsync(int locationId) =>
+            Database.SqlQueryRaw<BankChequeBalance>("EXEC dbo.z_sp_BankChequeBalances @LocationId = @LocationId",
+                new SqlParameter("@LocationId", locationId)).ToListAsync();
+
+        // the customer's pending lines (oldest first) and payments (newest first)
+        public async Task<BankChequeAccount> GetBankChequeAccountAsync(int customerId, int locationId)
+        {
+            var bills = await Database.SqlQueryRaw<BankChequeAccountBill>(
+                "EXEC dbo.z_sp_BankChequeAccountBills @CustomerId = @CustomerId, @LocationId = @LocationId",
+                new SqlParameter("@CustomerId", customerId), new SqlParameter("@LocationId", locationId)).ToListAsync();
+            var rows = await Database.SqlQueryRaw<BankChequeReceiptRow>(
+                "EXEC dbo.z_sp_BankChequeReceipts @CustomerId = @CustomerId, @LocationId = @LocationId",
+                new SqlParameter("@CustomerId", customerId), new SqlParameter("@LocationId", locationId)).ToListAsync();
+            return new BankChequeAccount
+            {
+                Bills = bills,
+                Receipts = rows.GroupBy(r => r.ReceiptId).Select(g =>
+                {
+                    var r = g.First();
+                    return new BankChequeReceipt
+                    {
+                        ReceiptId = r.ReceiptId, PayType = r.PayType, RefNo = r.RefNo, ReceivedDate = r.ReceivedDate,
+                        Amount = r.Amount, Adjust = r.Adjust, CreditChange = r.CreditChange, Note = r.Note,
+                        UserName = r.UserName, CreatedAt = r.CreatedAt, Status = r.Status,
+                        CancelledBy = r.CancelledBy, CancelledAt = r.CancelledAt, CancelReason = r.CancelReason,
+                        Bills = g.Where(x => x.InvoiceNo != null).Select(x => new BankChequeReceiptBill
+                        {
+                            InvoiceNo = x.InvoiceNo!, InvDate = x.InvDate ?? default, Amount = x.BillAmount ?? 0
+                        }).ToList()
+                    };
+                }).ToList()
+            };
+        }
+
+        // saves a payment; whole bills are marked received, oldest first, the rest stays on account
+        public async Task<BankChequeReceiveResult> ReceiveBankChequeAsync(BankChequeReceiveRequest req, int locationId, int? userId) =>
+            (await Database.SqlQueryRaw<BankChequeReceiveResult>(
+                "EXEC dbo.z_sp_BankChequeReceive @CustomerId = @CustomerId, @PayType = @PayType, @RefNo = @RefNo, @ReceivedDate = @ReceivedDate, " +
+                "@Amount = @Amount, @Adjust = @Adjust, @Note = @Note, @ExpectedBalance = @ExpectedBalance, @UserId = @UserId, @LocationId = @LocationId",
+                new SqlParameter("@CustomerId", req.CustomerId),
+                new SqlParameter("@PayType", req.PayType),
+                new SqlParameter("@RefNo", SqlDbType.VarChar, 50) { Value = (object?)req.RefNo?.Trim() ?? DBNull.Value },
+                new SqlParameter("@ReceivedDate", SqlDbType.Date) { Value = (object?)req.ReceivedDate?.Date ?? DBNull.Value },
+                new SqlParameter("@Amount", SqlDbType.Decimal) { Precision = 18, Scale = 2, Value = req.Amount },
+                new SqlParameter("@Adjust", SqlDbType.Decimal) { Precision = 18, Scale = 2, Value = req.Adjust },
+                new SqlParameter("@Note", SqlDbType.NVarChar, 200) { Value = (object?)req.Note?.Trim() ?? DBNull.Value },
+                new SqlParameter("@ExpectedBalance", SqlDbType.Decimal) { Precision = 18, Scale = 2, Value = req.ExpectedBalance },
+                new SqlParameter("@UserId", SqlDbType.Int) { Value = (object?)userId ?? DBNull.Value },
+                new SqlParameter("@LocationId", locationId))
+                .ToListAsync()).First();
+
+        public async Task CancelBankChequeReceiptAsync(int receiptId, string reason, int locationId, int? userId) =>
+            await Database.SqlQueryRaw<BankChequeStatusResult>(
+                "EXEC dbo.z_sp_BankChequeCancelReceipt @ReceiptId = @ReceiptId, @Reason = @Reason, @UserId = @UserId, @LocationId = @LocationId",
+                new SqlParameter("@ReceiptId", receiptId),
+                new SqlParameter("@Reason", SqlDbType.NVarChar, 200) { Value = reason },
+                new SqlParameter("@UserId", SqlDbType.Int) { Value = (object?)userId ?? DBNull.Value },
+                new SqlParameter("@LocationId", locationId)).ToListAsync();
 
         // the till's lines: Z zNo (any status) + its earlier lines still pending (U060)
         public Task<List<TillBankChequeLine>> GetTillBankChequeAsync(int terminalId, int? zNo) =>

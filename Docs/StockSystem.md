@@ -666,6 +666,26 @@ SQL: `Updates/U003_BackOffice_PayTypes.sql`, `Updates/U003_Till_PayTypes.sql` (a
   - **Day end**: after the CASH IN / OUT slip and before the Z slip, the same BANK TRANSFERS and CHEQUES slips print,
     each only when the Z has such bills. The CHEQUES slip ends with "Received by" for whoever takes the cheques. A
     failure reading them never stops the Z slip. No till db change (TillService only).
+- **Customer of a bank transfer / cheque (2026-12-01, U081)**: picked in the till's payment window (customers with a
+  short name, `api/Sync/CustomerNames`), kept as `CustomerId` on the payment beside the slip / cheque number
+  (`zf_tb_InvoicePayment` → `z_tb_SalesPayment`, uploaded in the bill's transaction). The report joins
+  `z_tb_Customer` and can correct it (click the reference or the customer; logged). WhatsApp bills go to that customer,
+  also after a short name is changed; deleted customer = not sent. No CustomerId = matched by short name as before (U076).
+- **Customer payments and balances (2026-12-01, U082)**: report → **Customer balances**. A customer (e.g. HQ) pays part of
+  the **total** of the bills. Balance = pending bills (all dates, refund bills minus) − money on account. Bills belong to
+  the customer saved on them, else the one whose short name is the reference (`z_fn_BankChequePending`).
+  - `POST api/DayReport/BankCheque/Receive` (`z_sp_BankChequeReceive`) saves the payment and marks **whole** bills
+    received, oldest first, up to the received date. It stops at the first bill not covered; the rest stays on account
+    and is used by the next payment ("Use money on account" = amount 0). A bill is never part paid. Paid too much =
+    stays on account (balance minus), no cash back.
+  - **Difference to close** (`Adjust`): an amount that will not be paid, note needed, at most the balance. Not money.
+  - The page sends the balance it showed; changed since (or the same save twice) = refused. Same cheque no, date and
+    amount of a customer = refused.
+  - **Cancel** (`BankCheque/Receipt/{id}/Cancel`): the bills are pending again, the payment is kept as cancelled.
+    Refused when a later payment used its money on account. A line marked by a payment cannot be marked by hand (office
+    or till) and its customer cannot be changed until the payment is cancelled.
+  - Other ways to mark (Mark received, the till's Paid in cash) still take a whole pending bill and do **not** use the
+    money on account. Sales, profit and Z reports are not changed.
 - **Day Reports → Bills (2026-11-03, U043)**: Cash / Card / **Bank / Cheque** / Other (credit, voucher, points) per bill
   and the transfer reference / cheque no (`PayRef`); filter by payment type; the text filter also finds the reference;
   a total row of the bills shown (voided out, refunds taken off).

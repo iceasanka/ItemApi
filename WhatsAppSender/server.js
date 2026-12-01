@@ -11,12 +11,16 @@
 //
 // Only answers requests from this PC (127.0.0.1). Port: env PORT, default 3005.
 
+const fs = require("fs");
+const path = require("path");
 const express = require("express");
 const qrcode = require("qrcode-terminal");
 const QRCode = require("qrcode");
 const { Client, LocalAuth, MessageMedia } = require("whatsapp-web.js");
 
 const PORT = Number(process.env.PORT) || 3005;
+const AUTH_DIR = path.join(__dirname, ".wwebjs_auth");
+const SESSION_DIR = path.join(AUTH_DIR, "session");   // LocalAuth's folder (no clientId)
 
 // Sri Lankan numbers: "077 123 4567" -> 94771234567; "+94..." / "0094..." / "94..." kept. Same as WhatsAppLink.tsx.
 function toWhatsAppNumber(phone) {
@@ -32,12 +36,25 @@ let ready = false;
 let state = "starting";
 let lastQr = null;   // the QR to scan now (null = none waiting) - shown on http://localhost:3005/qr
 
-// On a logout the library deletes the saved login while Chrome still has it open - on Windows that fails (EBUSY) and
-// used to crash the sender. The login is just not deleted then; WhatsApp shows a new QR anyway.
+let stopping = false;
+let resetting = false;   // logged out: Chrome is being closed and the old login deleted
+
+// On a logout the library deletes the login folder while Chrome still has it open. On Windows that removes only part
+// of it (EBUSY), and the next QR scan is then saved into deleted files: it works until Chrome closes, so the QR was
+// asked again after every restart. resetLogin() below closes Chrome first, then deletes the folder.
 class SafeLocalAuth extends LocalAuth {
-  async logout() {
-    try { await super.logout(); }
-    catch (e) { console.warn("Could not clear the old login (", e.message, ") - scan the new QR."); }
+  // never ends on purpose: the library must not go on with the page resetLogin() is closing
+  logout() { return new Promise(() => {}); }
+
+  // After a proper close Chrome opens its last tabs again: WhatsApp would then be open twice and stop with
+  // "WhatsApp is open in another window". Only the list of open tabs is deleted - the login is not in it.
+  async beforeBrowserInitialized() {
+    await super.beforeBrowserInitialized();
+    try {
+      await fs.promises.rm(path.join(SESSION_DIR, "Default", "Sessions"), { recursive: true, force: true, maxRetries: 5 });
+    } catch (e) {
+      console.error("Chrome's list of open tabs was not deleted:", e?.message || e);
+    }
   }
 }
 
@@ -46,9 +63,13 @@ process.on("unhandledRejection", (e) => console.error("Unhandled:", e?.message |
 process.on("uncaughtException", (e) => console.error("Uncaught:", e?.message || e));
 
 const client = new Client({
-  authStrategy: new SafeLocalAuth({ dataPath: __dirname + "/.wwebjs_auth" }),
+  authStrategy: new SafeLocalAuth({ dataPath: AUTH_DIR }),
   authTimeoutMs: 120000,   // WhatsApp Web can take over 30 s (the default) to connect, mostly on the first start
-  puppeteer: { headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] },
+  puppeteer: {
+    headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    // stop() below closes Chrome; puppeteer's own Ctrl+C handling kills it before the login is saved
+    handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+  },
 });
 
 client.on("qr", (qr) => {
@@ -62,10 +83,11 @@ client.on("authenticated", () => { state = "authenticated"; console.log("Logged 
 client.on("auth_failure", (m) => { ready = false; state = "auth failure: " + m; console.error("Login failed:", m); });
 client.on("ready", () => { ready = true; state = "ready"; lastQr = null; console.log("WhatsApp ready as", client.info?.wid?.user); });
 client.on("disconnected", (reason) => {
+  if (stopping) return;
   ready = false; state = "disconnected: " + reason;
   if (reason === "LOGOUT") {
-    // unlinked on the phone / login refused: the library reloads WhatsApp Web itself and a new QR follows
-    console.error("Logged out - waiting for a new QR scan");
+    // unlinked on the phone / login refused
+    resetLogin();
     return;
   }
   console.error("Disconnected:", reason, "- restarting in 10 s");
@@ -76,9 +98,13 @@ client.on("disconnected", (reason) => {
 });
 
 // a failed start (slow network, WhatsApp Web timeout) is tried again in 15 s
+let starts = 0;
 function start() {
+  if (stopping || resetting) return;
+  const run = ++starts;
   state = "starting";
   client.initialize().catch(async (e) => {
+    if (stopping || resetting || run !== starts) return;   // stopped, or started again since
     state = "start failed: " + (e?.message || e) + " - retrying";
     console.error("Start failed:", e?.message || e, "- retrying in 15 s");
     try { await client.destroy(); } catch { /* already closed */ }
@@ -86,6 +112,46 @@ function start() {
   });
 }
 start();
+
+// after a logout: close Chrome, delete the old login, start again with a new QR
+async function resetLogin() {
+  if (stopping || resetting) return;
+  resetting = true;
+  console.error(new Date().toISOString(), "Logged out by WhatsApp - starting again, then scan the new QR");
+  lastQr = null;
+  try {
+    await client.destroy();
+    if (stopping) return;
+    await fs.promises.rm(SESSION_DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (e) {
+    console.error("The old login was not deleted:", e?.message || e);
+  }
+  client.lastLoggedOut = false;   // else the library takes the next page load for a logout too
+  setTimeout(() => { resetting = false; start(); }, 5000);
+}
+
+// Chrome must be closed properly, not killed: it writes part of the WhatsApp login to disk late, and a kill loses it
+// (= a new QR scan). The Windows service wrapper sends "shutdown" when the service or Windows stops; "disconnect" =
+// the wrapper itself is gone. Ctrl+C / closing the window = npm start.
+async function stop(why) {
+  if (stopping) return;
+  stopping = true;
+  ready = false; state = "stopping";
+  console.log(new Date().toISOString(), "Stopping (" + why + ") - closing Chrome...");
+  // the service is killed 30 s after a stop, so don't wait for a stuck Chrome longer than this
+  setTimeout(() => { console.error("Chrome did not close in 20 s - the login may not be saved"); process.exit(1); }, 20000);
+  try {
+    await client.destroy();
+    console.log(new Date().toISOString(), "Stopped - Chrome closed.");
+    process.exit(0);
+  } catch (e) {
+    console.error("Chrome was not closed properly:", e?.message || e);
+    process.exit(1);
+  }
+}
+process.on("message", (m) => { if (m === "shutdown") stop("service stop"); });
+process.on("disconnect", () => stop("service wrapper closed"));
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) process.on(sig, () => stop(sig));
 
 // one send at a time, with a random pause after each
 let queue = Promise.resolve();

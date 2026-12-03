@@ -29,6 +29,15 @@ namespace ItemApi.Data
                 new SqlParameter("@LocationId", locationId),
                 new SqlParameter("@ChequeByDate", chequeByDate)).ToListAsync();
 
+        // Paid in / Paid out (DBScript U083): by the till time, or by the business day of the Z (as Day Reports)
+        public Task<List<RptCashMoveRow>> GetRptCashMovesAsync(DateTime from, DateTime to, bool byBusinessDate, int locationId = 1) =>
+            Database.SqlQueryRaw<RptCashMoveRow>(
+                "EXEC dbo.z_sp_RptCashMoves @FromDate = @FromDate, @ToDate = @ToDate, @LocationId = @LocationId, @ByBusinessDate = @ByBusinessDate",
+                new SqlParameter("@FromDate", SqlDbType.Date) { Value = from.Date },
+                new SqlParameter("@ToDate", SqlDbType.Date) { Value = to.Date },
+                new SqlParameter("@LocationId", locationId),
+                new SqlParameter("@ByBusinessDate", byBusinessDate)).ToListAsync();
+
         public Task<List<RptStockHealthRow>> GetRptStockHealthAsync(bool inactive, int locationId = 1) =>
             Database.SqlQueryRaw<RptStockHealthRow>(
                 "EXEC dbo.z_sp_RptStockHealth @LocationId = @LocationId, @Inactive = @Inactive",

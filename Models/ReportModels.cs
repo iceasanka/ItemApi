@@ -59,6 +59,30 @@ namespace ItemApi.Models
         public int SourceId { get; set; }
     }
 
+    // z_sp_RptCashMoves (U083): Kind 1 opening cash, 2 paid in, 3 paid out; Status 1 active, 9 replaced opening cash.
+    // RequestId / SuppId / SuppName / PaymentRef: a paid out that paid a supplier's till payment request (U032).
+    public class RptCashMoveRow
+    {
+        public int TerminalId { get; set; }
+        public string? TerminalCode { get; set; }
+        public string? TerminalName { get; set; }
+        public int ZNo { get; set; }
+        public int MoveId { get; set; }
+        public int Kind { get; set; }
+        public decimal Amount { get; set; }
+        public string? Reason { get; set; }
+        public string? CashierId { get; set; }
+        public string? CashierName { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime BusinessDate { get; set; }
+        public bool ZClosed { get; set; }
+        public int Status { get; set; }
+        public int? RequestId { get; set; }
+        public int? SuppId { get; set; }
+        public string? SuppName { get; set; }
+        public string? PaymentRef { get; set; }
+    }
+
     // z_sp_RptStockHealth
     public class RptStockHealthRow
     {

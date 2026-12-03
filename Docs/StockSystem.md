@@ -1266,9 +1266,15 @@ done until it answers); the till refuses a typed card line on a sale. OFF = type
 USB port (Auto finds the PAX port) or network address, the machine's own slip, **Check** (machine connected, ECR app
 open), **Last transaction**, and the card payments to check.
 
-**Flow** (the old POS's, `CardPaymentService.Pay`): machine ready → its last transaction (this EcrRef already approved
-→ used) → card → charge (amount in cents, EcrRef) → no answer → last transaction again. Approved only for exactly the
-amount asked; a decline shows the bank's reason and the cashier can try again or pay another way.
+**Flow** (`CardPaymentService.Pay`; changed 2026-12-02, Commercial Bank machine): Check Status (CBA spec: before every
+command; no ACK → "Go to CBA HNB POS App in Card Machine / ACK Timeout …" at once) → its last transaction only when this
+EcrRef was tried before (already approved → used) → ONE plain Sale (amount in cents, EcrRef): the amount shows on the
+machine and the customer does the card, PIN and bank there, as fast as typing it on the machine → no answer → last
+transaction again. Card digits / type come from the Sale answer. The old card-first flow (BIN request, then Sale with its
+reference: 2 commands, the customer waits twice) was the slow part and stays only as `Ecr.UseBinRequest` true in
+`ecr.json` / `appsettings.json` (not on the settings page; saving the page resets it to false). A plain Sale waits up to
+card + payment seconds together (at most 4 min). Approved only for exactly the amount asked; a decline shows the bank's
+reason and the cashier can try again or pay another way.
 
 **Never lost, never charged twice**: `zf_tb_CardPayment` gets the charge BEFORE the machine is asked, under the bill's
 key (its draft key, §6.27). EcrRef = 3-digit terminal + 9-digit row id. Pay again for the same bill — the bill save

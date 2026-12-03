@@ -12,6 +12,7 @@ namespace ItemApi.Controllers
     //   Payments       - every cheque, supplier transfer, till paid in / out and bank / cheque bill in a date range
     //   Stock health   - minus / zero stock, items not sold or not moved for a long time; deactivate unused items
     //   Discount items - items sold with an item / bill discount, their bills, and the discounts set on items (U075)
+    //   Paid in / out  - every till opening cash / paid in / paid out in a date range, by till time or business day (U083)
     [Route("api/[controller]")]
     [ApiController]
     public class ReportController : ControllerBase
@@ -47,6 +48,19 @@ namespace ItemApi.Controllers
                     return BadRequest(new { message = "Up to 10 years." });
                 return Ok(await _db.GetRptMoneyAsync(from, to, chequeByDate));
             });
+
+        // GET api/Report/CashMoves?from=2026-11-01&to=2026-11-30&byBusinessDate=false - every opening cash / paid in /
+        // paid out of the tills in the range (U083); the page filters by type, till, cashier, reason, supplier, amount
+        [HttpGet("CashMoves")]
+        public Task<IActionResult> CashMoves([FromQuery] DateTime from, [FromQuery] DateTime to, [FromQuery] bool byBusinessDate = false) =>
+            Run(async () =>
+            {
+                if (to < from)
+                    return BadRequest(new { message = "The To date is before the From date." });
+                if ((to - from).TotalDays > 3700)
+                    return BadRequest(new { message = "Up to 10 years." });
+                return Ok(await _db.GetRptCashMovesAsync(from, to, byBusinessDate));
+            }, "U083");
 
         // GET api/Report/StockHealth?inactive=false
         [HttpGet("StockHealth")]

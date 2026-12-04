@@ -38,23 +38,25 @@ namespace ItemApi.Models
         public string? ReferenceId { get; set; }
     }
 
-    // POST api/SupplierLedger/MarkPaid (U052): the ticked bills (and returns) of a supplier → the bills end at 0
+    // POST api/SupplierLedger/MarkPaid (U052, U085): the ticked bills (and returns / payments) of a supplier → the bills end at 0
     public class SupplierMarkPaidRequest
     {
         public int SuppId { get; set; }
         public DateTime TxnDate { get; set; }
         public string? Remark { get; set; }
-        // bills (PURCHASE) and returns (RETURN) of the supplier
+        // bills (PURCHASE), returns (RETURN) and payments not yet set against a bill (PAYMENT, cheque ones too)
         public List<int> LedgerIds { get; set; } = new();
     }
 
-    // z_sp_SupplierMarkPaid: the new PAYMENT (null when the returns covered the bills), what it paid, the returns used
+    // z_sp_SupplierMarkPaid: the new PAYMENT (null when the returns / payments covered the bills), what it paid,
+    // the returns used and the payments used (U085)
     public class SupplierMarkPaidResult
     {
         public int? PaymentLedgerId { get; set; }
         public string? ReferenceId { get; set; }
         public decimal Paid { get; set; }
         public decimal ReturnsUsed { get; set; }
+        public decimal PaymentsUsed { get; set; }
     }
 
     // POST api/SupplierLedger/AdjustBalance (U053): balancing entries so the supplier's balance is 0 (history kept)

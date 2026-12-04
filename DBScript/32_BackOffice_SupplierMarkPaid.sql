@@ -1,18 +1,18 @@
 /* =============================================================================
-   32_BackOffice_SupplierMarkPaid.sql   (2026-11-06)
+   32_BackOffice_SupplierMarkPaid.sql   (2026-11-06, payments 2026-12-04)
    Full script for a back office db (easyway), run after 31_BackOffice_PrinterConn_Backup.sql. SQL Server 2008 R2 and newer. Safe to run again.
 
    What changes:
-     Supplier Ledger > tick bills (and returns) > "Mark as paid": for money paid outside the system (a bank transfer
-     straight from the account) or a data correction (start a supplier from 0). New proc z_sp_SupplierMarkPaid, in one
-     transaction:
-       1. the ticked returns are set against the ticked bills (oldest return first, oldest bill first), added to what
-          they already pay;
+     Supplier Ledger > tick bills (and returns / payments) > "Mark as paid": for money paid outside the system (a bank
+     transfer straight from the account), a data correction (start a supplier from 0), or a payment not set against
+     its bill (a cheque printed without ticking the bill). New proc z_sp_SupplierMarkPaid, in one transaction:
+       1. the ticked returns and payments (cheque ones too - what is left on each) are set against the ticked bills
+          (oldest first), added to what they already pay;
        2. what is still open on the ticked bills becomes ONE new PAYMENT row set against them (none when the returns
-          cover the bills).
+          / payments cover the bills).
      The ticked bills end at 0. Nothing else changes (no new table / column).
-   Needs U007 / 15 (supplier payments) and U032 / 26 (till payments). Same as the update script:
-   Updates\U052_BackOffice_SupplierMarkPaid.sql.
+   Needs U007 / 15 (supplier payments) and U032 / 26 (till payments). Same as the update scripts:
+   Updates\U052_BackOffice_SupplierMarkPaid.sql + Updates\U085_BackOffice_SupplierMarkPaidPayments.sql (payments).
 
    Run:  sqlcmd -S <server> -d easyway -E -I -b -i 32_BackOffice_SupplierMarkPaid.sql
    Then: the new ItemApi (POST api/SupplierLedger/MarkPaid) and the back office UI.
@@ -36,11 +36,12 @@ GO
 
 IF OBJECT_ID(N'dbo.z_sp_SupplierMarkPaid', 'P') IS NOT NULL DROP PROCEDURE dbo.z_sp_SupplierMarkPaid;
 GO
--- ---- Supplier Ledger "Mark as paid" (U052): the ticked bills (Type 1) of a supplier end at 0.
---      1. the ticked returns (Type 3, what is left on each) are set against the bills, oldest first;
+-- ---- Supplier Ledger "Mark as paid" (U052, U085): the ticked bills (Type 1) of a supplier end at 0.
+--      1. the ticked returns (Type 3) and payments (Type 2, cheque ones too) - what is left on each - are set
+--         against the bills, oldest first;
 --      2. what is still open on the bills = ONE new PAYMENT row (@TxnDate, @Remark) set against them.
---      Returns PaymentLedgerId (NULL = the returns covered the bills), ReferenceId, Paid, ReturnsUsed.
---      A bill / return made by a cheque, or waiting on a till payment, cannot be used.
+--      Returns PaymentLedgerId (NULL = the returns / payments covered the bills), ReferenceId, Paid, ReturnsUsed,
+--      PaymentsUsed. A return made by a cheque, or an entry waiting on a till payment, cannot be used.
 CREATE PROCEDURE dbo.z_sp_SupplierMarkPaid
     @SuppId  INT,
     @TxnDate DATE,
@@ -54,27 +55,28 @@ BEGIN
     DECLARE @z_tc INT; SET @z_tc = @@TRANCOUNT;
     BEGIN TRY
         DECLARE @Msg NVARCHAR(400), @Bad NVARCHAR(100), @Ref NVARCHAR(100), @PayId INT,
-                @Rest DECIMAL(18,2), @Used DECIMAL(18,2), @Avail DECIMAL(18,2), @Take DECIMAL(18,2),
-                @Ret INT, @Bill INT, @Open DECIMAL(18,2);
+                @Rest DECIMAL(18,2), @RetUsed DECIMAL(18,2), @PayUsed DECIMAL(18,2), @Avail DECIMAL(18,2), @Take DECIMAL(18,2),
+                @Cr INT, @CrType INT, @Bill INT, @Open DECIMAL(18,2);
         SET @Remark = NULLIF(LTRIM(RTRIM(@Remark)), N'');
         IF @TxnDate IS NULL RAISERROR(N'%s', 16, 1, N'Give the payment date.');
         IF NOT EXISTS (SELECT 1 FROM @Ids) RAISERROR(N'%s', 16, 1, N'Tick at least one bill.');
 
         CREATE TABLE #Bills (LedgerId INT PRIMARY KEY, TxnDate DATE, OpenAmt DECIMAL(18,2));
-        CREATE TABLE #Rets  (LedgerId INT PRIMARY KEY, TxnDate DATE, LeftAmt DECIMAL(18,2));
+        CREATE TABLE #Creds (LedgerId INT PRIMARY KEY, Type INT, TxnDate DATE, LeftAmt DECIMAL(18,2));
 
         BEGIN TRAN;
             IF NOT EXISTS (SELECT 1 FROM dbo.z_tb_Supplier WHERE SuppId = @SuppId)
                 RAISERROR(N'%s', 16, 1, N'Supplier not found.');
 
-            -- every id: a bill or a return of this supplier, not made by a cheque
+            -- every id: a bill, a payment or a return of this supplier (a return not made by a cheque)
             SELECT TOP 1 @Bad = ISNULL(l.ReferenceId, CAST(i.Id AS NVARCHAR(20)))
             FROM @Ids i
             LEFT JOIN dbo.z_tb_SupplierLedger l WITH (UPDLOCK, HOLDLOCK) ON l.LedgerId = i.Id
-            WHERE l.LedgerId IS NULL OR l.SuppId <> @SuppId OR l.Type NOT IN (1, 3) OR l.ChequeId IS NOT NULL;
+            WHERE l.LedgerId IS NULL OR l.SuppId <> @SuppId OR l.Type NOT IN (1, 2, 3)
+               OR (l.Type <> 2 AND l.ChequeId IS NOT NULL);
             IF @Bad IS NOT NULL
             BEGIN
-                SET @Msg = N'Entry ' + @Bad + N' is not a bill or a return of this supplier (or it was made by a cheque).';
+                SET @Msg = N'Entry ' + @Bad + N' is not a bill, payment or return of this supplier (or it is a return made by a cheque).';
                 RAISERROR(N'%s', 16, 1, @Msg);
             END
 
@@ -95,11 +97,11 @@ BEGIN
                    ISNULL(l.DebitAmount, 0) - ISNULL((SELECT SUM(a.Amount) FROM dbo.z_tb_SupplierPaymentAlloc a WHERE a.InvoiceLedgerId = l.LedgerId), 0)
             FROM @Ids i JOIN dbo.z_tb_SupplierLedger l ON l.LedgerId = i.Id
             WHERE l.Type = 1;
-            INSERT #Rets (LedgerId, TxnDate, LeftAmt)
-            SELECT l.LedgerId, l.TxnDate,
+            INSERT #Creds (LedgerId, Type, TxnDate, LeftAmt)
+            SELECT l.LedgerId, l.Type, l.TxnDate,
                    ISNULL(l.CreditAmount, 0) - ISNULL((SELECT SUM(a.Amount) FROM dbo.z_tb_SupplierPaymentAlloc a WHERE a.PaymentLedgerId = l.LedgerId), 0)
             FROM @Ids i JOIN dbo.z_tb_SupplierLedger l ON l.LedgerId = i.Id
-            WHERE l.Type = 3;
+            WHERE l.Type IN (2, 3);
 
             IF NOT EXISTS (SELECT 1 FROM #Bills) RAISERROR(N'%s', 16, 1, N'Tick at least one bill (PURCHASE).');
             SELECT TOP 1 @Bad = l.ReferenceId FROM #Bills b JOIN dbo.z_tb_SupplierLedger l ON l.LedgerId = b.LedgerId WHERE b.OpenAmt <= 0;
@@ -108,38 +110,40 @@ BEGIN
                 SET @Msg = N'Bill ' + @Bad + N' is already paid.';
                 RAISERROR(N'%s', 16, 1, @Msg);
             END
-            SELECT TOP 1 @Bad = l.ReferenceId FROM #Rets r JOIN dbo.z_tb_SupplierLedger l ON l.LedgerId = r.LedgerId WHERE r.LeftAmt <= 0;
+            SELECT TOP 1 @Bad = CASE WHEN c.Type = 3 THEN N'Return ' ELSE N'Payment ' END + ISNULL(l.ReferenceId, N'')
+            FROM #Creds c JOIN dbo.z_tb_SupplierLedger l ON l.LedgerId = c.LedgerId WHERE c.LeftAmt <= 0;
             IF @Bad IS NOT NULL
             BEGIN
-                SET @Msg = N'Return ' + @Bad + N' is already used up.';
+                SET @Msg = @Bad + N' is already used up (set against bills).';
                 RAISERROR(N'%s', 16, 1, @Msg);
             END
 
-            -- 1. the returns against the bills, oldest first (added to what each return already pays)
-            SET @Used = 0;
-            DECLARE rets CURSOR LOCAL FAST_FORWARD FOR SELECT LedgerId, LeftAmt FROM #Rets ORDER BY TxnDate, LedgerId;
-            OPEN rets;
-            FETCH NEXT FROM rets INTO @Ret, @Avail;
+            -- 1. the returns / payments against the bills, oldest first (added to what each one already pays)
+            SET @RetUsed = 0;
+            SET @PayUsed = 0;
+            DECLARE creds CURSOR LOCAL FAST_FORWARD FOR SELECT LedgerId, Type, LeftAmt FROM #Creds ORDER BY TxnDate, LedgerId;
+            OPEN creds;
+            FETCH NEXT FROM creds INTO @Cr, @CrType, @Avail;
             WHILE @@FETCH_STATUS = 0
             BEGIN
                 WHILE @Avail > 0 AND EXISTS (SELECT 1 FROM #Bills WHERE OpenAmt > 0)
                 BEGIN
                     SELECT TOP 1 @Bill = LedgerId, @Open = OpenAmt FROM #Bills WHERE OpenAmt > 0 ORDER BY TxnDate, LedgerId;
                     SET @Take = CASE WHEN @Open < @Avail THEN @Open ELSE @Avail END;
-                    IF EXISTS (SELECT 1 FROM dbo.z_tb_SupplierPaymentAlloc WHERE PaymentLedgerId = @Ret AND InvoiceLedgerId = @Bill AND ChequeId IS NULL)
+                    IF EXISTS (SELECT 1 FROM dbo.z_tb_SupplierPaymentAlloc WHERE PaymentLedgerId = @Cr AND InvoiceLedgerId = @Bill AND ChequeId IS NULL)
                         UPDATE dbo.z_tb_SupplierPaymentAlloc SET Amount = Amount + @Take
-                        WHERE PaymentLedgerId = @Ret AND InvoiceLedgerId = @Bill AND ChequeId IS NULL;
+                        WHERE PaymentLedgerId = @Cr AND InvoiceLedgerId = @Bill AND ChequeId IS NULL;
                     ELSE
                         INSERT dbo.z_tb_SupplierPaymentAlloc (PaymentLedgerId, InvoiceLedgerId, Amount, ChequeId, CDate)
-                        VALUES (@Ret, @Bill, @Take, NULL, GETDATE());
+                        VALUES (@Cr, @Bill, @Take, NULL, GETDATE());
                     UPDATE #Bills SET OpenAmt = OpenAmt - @Take WHERE LedgerId = @Bill;
                     SET @Avail = @Avail - @Take;
-                    SET @Used = @Used + @Take;
+                    IF @CrType = 3 SET @RetUsed = @RetUsed + @Take; ELSE SET @PayUsed = @PayUsed + @Take;
                 END
-                FETCH NEXT FROM rets INTO @Ret, @Avail;
+                FETCH NEXT FROM creds INTO @Cr, @CrType, @Avail;
             END
-            CLOSE rets;
-            DEALLOCATE rets;
+            CLOSE creds;
+            DEALLOCATE creds;
 
             -- 2. what is still open on the bills = one PAYMENT set against them
             SELECT @Rest = ISNULL(SUM(OpenAmt), 0) FROM #Bills WHERE OpenAmt > 0;
@@ -156,7 +160,7 @@ BEGIN
         COMMIT;
 
         SELECT @PayId AS PaymentLedgerId, @Ref AS ReferenceId, CAST(ISNULL(@Rest, 0) AS DECIMAL(18,2)) AS Paid,
-               CAST(@Used AS DECIMAL(18,2)) AS ReturnsUsed;
+               CAST(@RetUsed AS DECIMAL(18,2)) AS ReturnsUsed, CAST(@PayUsed AS DECIMAL(18,2)) AS PaymentsUsed;
     END TRY
     BEGIN CATCH
         DECLARE @z_msg NVARCHAR(2048); SET @z_msg = ERROR_MESSAGE();

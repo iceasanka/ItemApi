@@ -104,9 +104,10 @@ namespace ItemApi.Controllers
                 return CreatedAtAction(nameof(GetLedgerBySuppId), new { suppId = result.SuppId }, result);
             });
 
-        // POST: api/SupplierLedger/MarkPaid { suppId, txnDate, remark, ledgerIds } — "Mark as paid" (U052): the ticked
-        // returns are set against the ticked bills, what is still open = one PAYMENT; the bills end at 0.
-        // → { paymentLedgerId (null = the returns covered the bills), referenceId, paid, returnsUsed }
+        // POST: api/SupplierLedger/MarkPaid { suppId, txnDate, remark, ledgerIds } — "Mark as paid" (U052, U085): the
+        // ticked returns and payments (cheque ones too, what is not set against a bill yet) are set against the ticked
+        // bills, what is still open = one PAYMENT; the bills end at 0.
+        // → { paymentLedgerId (null = the returns / payments covered the bills), referenceId, paid, returnsUsed, paymentsUsed }
         [HttpPost("MarkPaid")]
         public Task<IActionResult> MarkPaid([FromBody] SupplierMarkPaidRequest request) =>
             Run(async () =>

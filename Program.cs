@@ -133,6 +133,9 @@ builder.Services.AddSingleton<WaBillService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<WaBillService>());
 builder.Services.AddSingleton<WaZSlipService>(); // till day end slips to the numbers on Settings > WhatsApp (U078)
 builder.Services.AddHostedService(sp => sp.GetRequiredService<WaZSlipService>());
+// Settings > Remote access (U084): the back office from outside through a Cloudflare quick tunnel; each new link to WhatsApp
+builder.Services.AddSingleton<RemoteAccessService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RemoteAccessService>());
 builder.Services.AddScoped<PrinterConfig>(); // Settings > Printers: bill (thermal), general (cheques), sticker - U050
 builder.Services.AddScoped<IExportRepository, ExportRepository>();
 builder.Services.AddScoped<ILabelRepository, LabelRepository>();
@@ -213,6 +216,10 @@ else
     app.UseHsts();
 }
 
+// Settings > Remote access (U084, Utility/RemoteAccess.cs): a visitor through the Cloudflare tunnel gets the back office
+// web pages from here (not logged), the API only signed in. Requests from the shop network are not changed.
+app.UseRemoteAccessPages();
+
 app.UseHttpsRedirection();
 
 // Use the custom request/response logging middleware
@@ -221,6 +228,7 @@ app.UseMiddleware<RequestResponseLoggingMiddleware>();
 app.UseRouting();
 app.UseCors("AllowAllOrigins");
 app.UseAuthentication();
+app.UseRemoteAccessGuard();
 app.UseAuthorization();
 
 

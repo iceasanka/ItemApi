@@ -1689,6 +1689,38 @@ Nothing is ordered through the system and there is no history: only the lists ar
   list) - each item prints its Sinhala name (`z_tb_Item.SinhalaDescrip`); an item with none prints its English name;
   a name typed for the list is printed as typed. The page shows under each line what is printed.
 
+### 6.40 Remote access - the back office from outside the shop (Settings > Remote access, 2026-12-03, U084)
+
+A free Cloudflare **quick tunnel** (cloudflared, no Cloudflare account): `https://<words>.trycloudflare.com` -> ItemApi on
+the server. The address changes every time the tunnel starts, so each new link goes to a WhatsApp number.
+
+- Settings (group `Remote access`, own section on Settings, never sent to the tills): `Remote.Enabled` (default off =
+  no tunnel, everything as before) and `Remote.Phone`.
+- `Service/RemoteAccessService.cs` (hosted service, looks every 30 s, at once after a setting change): starts
+  `cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:<MetricsPort> --http-host-header <host of LocalUrl> --url <LocalUrl>`,
+  reads the link from cloudflared's metrics (`GET /quicktunnel` -> `hostname`, `GET /ready` = connected) and sends a new
+  link through the WhatsApp sender as soon as it is ready (after a server start: a minute or two). The link sent last is
+  kept in `logs/remote-access.json` (not sent twice). Off = its cloudflared is stopped (found by the metrics port in its
+  command line, WMI) - another cloudflared on the server is not touched.
+- cloudflared runs on its own: an ItemApi restart (IIS recycle) finds it again on the metrics port and keeps the link.
+  cloudflared stopped / no link in 60 s / not connected for 10 min = a new tunnel (a new link is sent). Cloudflare
+  refuses quick tunnels now and then (`api.trycloudflare.com` HTTP 429 "Tunnelstore request failed", cloudflared:
+  "failed to parse quick Tunnel ID: invalid UUID length: 0"): tried again after 1, 2, 5, 10, then every 15 minutes.
+- Visitors through the tunnel (`Utility/RemoteAccess.cs`; a request with `Cf-Ray` / `Cf-Connecting-Ip`):
+  - every address that is not `/api` or `/hubs` gets the web app from `RemoteAccess:WebFolder` (its `index.html` for
+    the app's pages; only web file types; `/assets` cached for a year, `index.html` never), before the request log;
+  - the API only for a signed-in Admin / Back office user (also while `Auth:Enforce` is false), except
+    `GET api/Auth/Status`, `POST api/Auth/Login`, `GET api/SalesDoc/Settings/Logo`; `api/Sync` (the tills) and
+    `api/Auth/Setup` never (403). Requests from the shop network are not changed.
+  - the web app (`src/services/config.ts` `apiOrigin`): opened over https it calls the API on its own address.
+- appsettings `RemoteAccess`: `Cloudflared` (empty = `C:\Program Files (x86)\cloudflared`, `C:\Program Files\cloudflared`,
+  PATH), `LocalUrl` (default `http://localhost:5000`), `WebFolder` (the web app's folder on the server), `MetricsPort`
+  (default 20260).
+- API (admins): `GET api/Settings/RemoteAccess` (state, link, last sent, set-up checks), `POST .../RemoteAccess/Send`
+  (the link again now), `POST .../RemoteAccess/NewLink` (a new tunnel; the old link stops at once).
+- Limits of a quick tunnel: no uptime promise, 200 requests at a time, no server-sent events (the home page's live sales
+  use WebSockets - they work). A fixed address needs a named tunnel with an own domain on Cloudflare.
+
 ---
 
 ## 7. Status values

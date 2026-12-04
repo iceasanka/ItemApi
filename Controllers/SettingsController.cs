@@ -33,7 +33,7 @@ namespace ItemApi.Controllers
 
         // PUT: api/Settings/Till.BillDiscSkipItemDisc { value } — value null = back to the default
         [HttpPut("{key}")]
-        public async Task<IActionResult> Set(string key, [FromBody] SettingValueRequest request)
+        public async Task<IActionResult> Set(string key, [FromBody] SettingValueRequest request, [FromServices] RemoteAccessService remote)
         {
             return await Run(async () =>
             {
@@ -46,8 +46,10 @@ namespace ItemApi.Controllers
                 if (key == DbBackupService.FolderKey && !string.IsNullOrEmpty(value) && !DbBackupService.FolderOk(value))
                     return BadRequest(new { message = @"Type the full folder path, e.g. D:\Backup or \\server\share\backup." });
                 // the numbers the till balance reports go to (U078)
+                // ... and the number the remote access link goes to (U084)
                 if ((string.Equals(key, WaZSlipService.Phone1Key, StringComparison.OrdinalIgnoreCase)
-                     || string.Equals(key, WaZSlipService.Phone2Key, StringComparison.OrdinalIgnoreCase))
+                     || string.Equals(key, WaZSlipService.Phone2Key, StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(key, RemoteAccessService.PhoneKey, StringComparison.OrdinalIgnoreCase))
                     && !string.IsNullOrEmpty(value) && WaZSlipService.Normalize(value) == null)
                     return BadRequest(new { message = $"'{value}' is not a phone number. Type it like 077 123 4567." });
                 // the group they go to: "<group id>|<name>" (U079)
@@ -55,8 +57,42 @@ namespace ItemApi.Controllers
                     && !string.IsNullOrEmpty(value) && (value.Length > 200 || WaZSlipService.ParseGroup(value) == null))
                     return BadRequest(new { message = "Choose the WhatsApp group from the list." });
                 await _settings.SetAsync(key, string.IsNullOrEmpty(value) ? null : request?.Value?.Trim(), Me);
+                // remote access switched on / off or a new number: the tunnel starts / stops, the link goes, now
+                if (key.StartsWith(RemoteAccessService.KeyPrefix, StringComparison.OrdinalIgnoreCase)) remote.Wake();
                 return Ok(new { message = "Setting saved." });
             });
+        }
+
+        // ---- Settings > Remote access (U084) -----------------------------------------------------------------------------
+
+        // GET: api/Settings/RemoteAccess → { enabled, phone, cloudflared, localUrl, webFolder, webPages, starting, ready, url,
+        //   urlSince, sentUrl, sentTo, sentAt, error, errorAt, nextTryAt, senderReady, senderState }
+        [HttpGet("RemoteAccess")]
+        public async Task<IActionResult> RemoteAccessStatus([FromServices] RemoteAccessService remote)
+        {
+            return await Run(async () => Ok(await remote.StatusAsync(HttpContext.RequestAborted)));
+        }
+
+        // POST: api/Settings/RemoteAccess/Send — the link of the running tunnel to the WhatsApp number now (also when it went
+        // before). 400 = why not (off, starting, no number, sender not ready).
+        [HttpPost("RemoteAccess/Send")]
+        public async Task<IActionResult> RemoteAccessSend([FromServices] RemoteAccessService remote)
+        {
+            return await Run(async () =>
+            {
+                var problem = await remote.SendNowAsync(HttpContext.RequestAborted);
+                return problem == null ? Ok(new { message = "Link sent on WhatsApp." }) : BadRequest(new { message = problem });
+            });
+        }
+
+        // POST: api/Settings/RemoteAccess/NewLink — the tunnel is started again with a new address (the old link stops
+        // working at once); the new link goes to WhatsApp.
+        [HttpPost("RemoteAccess/NewLink")]
+        public async Task<IActionResult> RemoteAccessNewLink([FromServices] RemoteAccessService remote)
+        {
+            return await Run(async () => await remote.NewLinkAsync(HttpContext.RequestAborted)
+                ? Ok(new { message = "A new link is being made - it goes to WhatsApp in a minute or two. The old link no longer works." })
+                : BadRequest(new { message = "Switch remote access on first." }));
         }
 
         public class WaTestRequest

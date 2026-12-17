@@ -83,6 +83,14 @@ namespace ItemApi.Models
         public string? PaymentRef { get; set; }
     }
 
+    // POST api/Report/CashMoves/Delete: one paid in / paid out (U087), with the delete password
+    public class CashMoveDeleteRequest
+    {
+        public int TerminalId { get; set; }
+        public int MoveId { get; set; }
+        public string? Password { get; set; }
+    }
+
     // z_sp_RptStockHealth
     public class RptStockHealthRow
     {

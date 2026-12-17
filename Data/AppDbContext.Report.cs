@@ -38,6 +38,15 @@ namespace ItemApi.Data
                 new SqlParameter("@LocationId", locationId),
                 new SqlParameter("@ByBusinessDate", byBusinessDate)).ToListAsync();
 
+        // one paid in / paid out moved to z_tb_CashMovementDeleted (U087); refused with RAISERROR → SqlException 50000
+        public Task DeleteCashMoveAsync(int terminalId, int moveId, int? userId, int locationId = 1) =>
+            Database.ExecuteSqlRawAsync(
+                "EXEC dbo.z_sp_CashMoveDelete @TerminalId = @TerminalId, @MoveId = @MoveId, @UserId = @UserId, @LocationId = @LocationId",
+                new SqlParameter("@TerminalId", terminalId),
+                new SqlParameter("@MoveId", moveId),
+                new SqlParameter("@UserId", SqlDbType.Int) { Value = (object?)userId ?? DBNull.Value },
+                new SqlParameter("@LocationId", locationId));
+
         public Task<List<RptStockHealthRow>> GetRptStockHealthAsync(bool inactive, int locationId = 1) =>
             Database.SqlQueryRaw<RptStockHealthRow>(
                 "EXEC dbo.z_sp_RptStockHealth @LocationId = @LocationId, @Inactive = @Inactive",

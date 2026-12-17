@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using ItemApi.Common;
 using ItemApi.Data;
 using ItemApi.Models;
@@ -61,6 +63,26 @@ namespace ItemApi.Controllers
                     return BadRequest(new { message = "Up to 10 years." });
                 return Ok(await _db.GetRptCashMovesAsync(from, to, byBusinessDate));
             }, "U083");
+
+        // POST api/Report/CashMoves/Delete { terminalId, moveId, password } - delete one paid in / paid out (U087).
+        // The password is CashMoves:DeletePassword (appsettings.Local.json); this body is never logged.
+        [HttpPost("CashMoves/Delete")]
+        public Task<IActionResult> DeleteCashMove([FromBody] CashMoveDeleteRequest req, [FromServices] IConfiguration config) =>
+            Run(async () =>
+            {
+                var password = config["CashMoves:DeletePassword"];
+                if (string.IsNullOrEmpty(password))
+                    return BadRequest(new { message = "Delete is not set up: put CashMoves:DeletePassword in appsettings.Local.json on the server." });
+                if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(req.Password ?? ""), Encoding.UTF8.GetBytes(password)))
+                {
+                    Serilog.Log.Warning("Paid in / out delete: wrong password (till {TerminalId}, move {MoveId}, {Who})", req.TerminalId, req.MoveId, Who());
+                    await Task.Delay(1000);   // slows guessing
+                    return BadRequest(new { message = "Wrong password." });
+                }
+                await _db.DeleteCashMoveAsync(req.TerminalId, req.MoveId, User.CurrentUserId());
+                Serilog.Log.Information("Paid in / out deleted: till {TerminalId}, move {MoveId}, {Who}", req.TerminalId, req.MoveId, Who());
+                return Ok(new { message = "Deleted." });
+            }, "U087");
 
         // GET api/Report/StockHealth?inactive=false
         [HttpGet("StockHealth")]

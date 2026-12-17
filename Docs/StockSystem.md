@@ -1698,6 +1698,13 @@ Nothing is ordered through the system and there is no history: only the lists ar
   list) - each item prints its Sinhala name (`z_tb_Item.SinhalaDescrip`); an item with none prints its English name;
   a name typed for the list is printed as typed. The page shows under each line what is printed.
 
+**Delete a paid in / paid out (2026-12-17, U087)**: Reports > Paid in / Paid out > the bin on a row, with the password
+`CashMoves:DeletePassword` (`appsettings.Local.json`; empty = no delete). `POST api/Report/CashMoves/Delete`
+(body not logged) -> `z_sp_CashMoveDelete`: the row moves to `z_tb_CashMovementDeleted` (who, when), so every report
+leaves it out; `z_sp_SyncCashMovements` does not take it again from a till. Refused: opening cash, and a paid out whose
+supplier PAYMENT is still in the supplier ledger (delete that first). The till's db, X and Z slips are not changed; the
+bank / cheque bills of a "Cash for ..." paid in stay Received.
+
 ### 6.40 Remote access - the back office from outside the shop (Settings > Remote access, 2026-12-03, U084)
 
 A free Cloudflare **quick tunnel** (cloudflared, no Cloudflare account): `https://<words>.trycloudflare.com` -> ItemApi on

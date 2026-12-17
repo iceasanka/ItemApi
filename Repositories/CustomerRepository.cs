@@ -71,6 +71,7 @@ namespace ItemApi.Repositories
             row.Email = customer.Email;
             row.ShortName = customer.ShortName;
             row.WaBills = customer.WaBills;
+            row.AutoReceive = customer.AutoReceive;
             row.UserId = customer.UserId;
             row.UDate = DateTime.Now;
             await _context.SaveChangesAsync();

@@ -98,14 +98,16 @@ namespace ItemApi.Repositories
         public async Task<IEnumerable<ChequeCreate>> SearchChequesByDateRangeAsync(
             DateTime fromDate,
             DateTime toDate,
-            int? chequeNumber,
+            string? chequeNumber,
             string? supplierName,
             decimal? amount)
         {
             var query = _context.Cheques.Where(c => c.ChequeDate >= fromDate && c.ChequeDate <= toDate);
 
-            if (chequeNumber.HasValue)
-                query = query.Where(c => c.ChequeNumber == chequeNumber.Value);
+            // part of the number is enough ("3388" finds 833885)
+            var numberPart = chequeNumber?.Trim();
+            if (!string.IsNullOrEmpty(numberPart))
+                query = query.Where(c => c.ChequeNumber.ToString().Contains(numberPart));
 
             if (!string.IsNullOrWhiteSpace(supplierName))
                 query = query.Where(c => c.SupplierName.Contains(supplierName));

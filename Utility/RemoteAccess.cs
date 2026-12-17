@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ItemApi.Models;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.FileProviders;
@@ -9,7 +10,8 @@ namespace ItemApi.Utility
     //   - the back office web pages come from ItemApi itself (RemoteAccess:WebFolder = the built web app, the folder with
     //     index.html), so the pages and the API are on the one tunnel address (the web app uses its own address on https);
     //   - the API always needs a signed-in Admin / Back office user - also while Auth:Enforce is false - except signing in;
-    //   - the tills' routes (api/Sync) and making the first admin never work from outside.
+    //   - the tills' routes (api/Sync, except the back office's Tills & Z Reports ones) and making the first admin never
+    //     work from outside.
     public static class RemoteAccess
     {
         // Cloudflare puts these on every request through the tunnel; a browser on the shop network does not send them
@@ -26,6 +28,14 @@ namespace ItemApi.Utility
 
         // never from outside, signed in or not
         private static readonly PathString[] Closed = { "/api/Sync", "/api/Auth/Setup" };
+
+        // ... except the back office's own routes under api/Sync (the Tills & Z Reports pages; other pages read the till
+        // list): from outside for a signed-in user, like the rest of the API. Only these - a till's route is never listed
+        // (POST api/Sync/ZReport without a till and Z number is the till sending its Z).
+        private static readonly Regex BackOfficeSync = new(
+            @"^(GET /api/Sync/Terminals|POST /api/Sync/Terminal|GET /api/Sync/ZReport/\d+/\d+"
+            + @"|POST /api/Sync/ZReport/\d+/\d+/Reconcile|POST /api/Sync/ZReports/Search)/?\z",
+            RegexOptions.IgnoreCase);
 
         // RemoteAccess:WebFolder when it has the built web app (index.html), else null
         public static string? WebFolder(IConfiguration config)
@@ -59,7 +69,7 @@ namespace ItemApi.Utility
                     return;
                 }
                 var path = c.Request.Path;
-                if (Closed.Any(p => path.StartsWithSegments(p)))
+                if (Closed.Any(p => path.StartsWithSegments(p)) && !BackOfficeSync.IsMatch($"{c.Request.Method} {path.Value}"))
                 {
                     c.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await c.Response.WriteAsJsonAsync(new { message = "Not available from outside the shop." });

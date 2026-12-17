@@ -28,6 +28,9 @@ namespace ItemApi.Models
         public string? ShortName { get; set; }
         // auto send this customer's bills on WhatsApp (live / at the set time); manual send works either way
         public bool WaBills { get; set; }
+        // own use (Home, shop consumption), no money comes: the bank transfer / cheque bills are marked received by
+        // themselves (U086, z_sp_BankChequeAutoReceive)
+        public bool AutoReceive { get; set; }
         // 1 active, 0 deleted
         public int Status { get; set; } = 1;
         [JsonConverter(typeof(LenientUserIdConverter))]

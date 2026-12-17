@@ -104,7 +104,7 @@ namespace ItemApi.Controllers
         public async Task<IActionResult> SearchChequesByDateRange( 
             [FromQuery] DateTime fromDate,
             [FromQuery] DateTime toDate, 
-            [FromQuery] int? chequeNumber,
+            [FromQuery] string? chequeNumber,
             [FromQuery] string? supplierName,
             [FromQuery] decimal? amount)
         {

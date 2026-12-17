@@ -280,6 +280,41 @@ namespace ItemApi.Controllers
             }
         }
 
+        // GET: api/Itemz/PriceLinkReview?days=90 — every active link with why to keep or delete it (Price link cleanup)
+        [HttpGet("PriceLinkReview")]
+        public async Task<ActionResult<PriceLinkReview>> PriceLinkReview([FromQuery] int days = 90)
+        {
+            try
+            {
+                return Ok(await _repository.GetPriceLinkReviewAsync(Math.Clamp(days, 7, 730)));
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Error: {ex}");
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
+        // POST: api/Itemz/DeletePriceLinks { priceLinkIds: [..], userId? } — the ticked ones, all or nothing
+        [HttpPost("DeletePriceLinks")]
+        public async Task<IActionResult> DeletePriceLinks([FromBody] DeletePriceLinksRequest request)
+        {
+            var ids = request?.PriceLinkIds?.Where(i => i > 0).Distinct().ToList() ?? new List<int>();
+            if (ids.Count == 0)
+                return BadRequest(new { message = "Tick at least one price link." });
+
+            try
+            {
+                var deleted = await _repository.DeletePriceLinksAsync(ids, request!.UserId);
+                return Ok(new { message = $"{deleted} price link(s) deleted.", deleted });
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Error: {ex}");
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
         // DELETE: api/Itemz/PriceLink/12?userId=3 — marks it deleted (Status 0); tills drop it on their next download
         [HttpDelete("PriceLink/{priceLinkId}")]
         public async Task<IActionResult> DeletePriceLink(int priceLinkId, [FromQuery] int? userId)

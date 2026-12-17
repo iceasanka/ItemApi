@@ -181,6 +181,8 @@ while offline — the central `z_tb_System` counters can't be used offline.
 | GET | `api/Itemz/PriceLinks/{itemId}` | active links, lowest price first |
 | POST | `api/Itemz/AddPriceLink` | `{ itemId, retailPrice, wholesalePrice?, costPrice?, remark?, userId? }` → `{ message, data }`. 400 on duplicate / normal price / ≤ 0 |
 | DELETE | `api/Itemz/PriceLink/{priceLinkId}?userId=` | `Status = 0` |
+| GET | `api/Itemz/PriceLinkReview?days=90` | every active link with stock, sales and a `reason` (Items > Price link cleanup) → `{ days, salesFrom, links }` |
+| POST | `api/Itemz/DeletePriceLinks` | `{ priceLinkIds, userId? }` → `Status = 0` for all of them, all or nothing |
 | POST | `api/Itemz/UpdateRetailPrice` | `{ itemId, retailPrice, userId? }` → changes only `z_tb_ItemDet.RetailPrice` (+ `UDate`, so tills pick it up). 400 when ≤ 0, above the MRP, equal to an active link, or the quantity prices would no longer be below it. Used by the mobile app Price Link page |
 
 `api/Itemz/AddItemDet` and `UpdateItemDet` now refuse bad quantity prices with 400 `{ message }` (§6.5).
@@ -671,6 +673,13 @@ SQL: `Updates/U003_BackOffice_PayTypes.sql`, `Updates/U003_Till_PayTypes.sql` (a
   (`zf_tb_InvoicePayment` → `z_tb_SalesPayment`, uploaded in the bill's transaction). The report joins
   `z_tb_Customer` and can correct it (click the reference or the customer; logged). WhatsApp bills go to that customer,
   also after a short name is changed; deleted customer = not sent. No CustomerId = matched by short name as before (U076).
+- **Auto received (2026-12-17, U086)**: Customers → **Mark bank transfer / cheque bills received automatically**
+  (`z_tb_Customer.AutoReceive`), for own use (Home, shop consumption) where no money comes. `z_sp_BankChequeAutoReceive`
+  marks that customer's pending lines (all dates, refund bills too; customer as in `z_fn_BankChequePending`) received on
+  the bill date with the note `Auto - <customer>`. ItemApi runs it before it reads the report, the till's list and the
+  customer balances. Each line only once (`z_tb_SalesPayment.AutoReceivedAt`): set back to pending by hand = stays
+  pending. Turning the option off leaves what was marked. The bills still count in sales and in the bank transfer /
+  cheque totals.
 - **Customer payments and balances (2026-12-01, U082)**: report → **Customer balances**. A customer (e.g. HQ) pays part of
   the **total** of the bills. Balance = pending bills (all dates, refund bills minus) − money on account. Bills belong to
   the customer saved on them, else the one whose short name is the reference (`z_fn_BankChequePending`).
@@ -1712,6 +1721,9 @@ the server. The address changes every time the tunnel starts, so each new link g
   - the API only for a signed-in Admin / Back office user (also while `Auth:Enforce` is false), except
     `GET api/Auth/Status`, `POST api/Auth/Login`, `GET api/SalesDoc/Settings/Logo`; `api/Sync` (the tills) and
     `api/Auth/Setup` never (403). Requests from the shop network are not changed.
+  - the back office's own routes under `api/Sync` do work from outside, signed in (Tills & Z Reports, the till lists):
+    `GET Terminals`, `POST Terminal`, `GET ZReport/{till}/{z}`, `POST ZReport/{till}/{z}/Reconcile`,
+    `POST ZReports/Search`. A new back office route under `api/Sync` has to be added to that list (`BackOfficeSync`).
   - the web app (`src/services/config.ts` `apiOrigin`): opened over https it calls the API on its own address.
 - appsettings `RemoteAccess`: `Cloudflared` (empty = `C:\Program Files (x86)\cloudflared`, `C:\Program Files\cloudflared`,
   PATH), `LocalUrl` (default `http://localhost:5000`), `WebFolder` (the web app's folder on the server), `MetricsPort`

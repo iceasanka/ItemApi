@@ -28,6 +28,7 @@ namespace ItemApi.Data
         // status null = all, 0 = pending only, 1 = received only (U060)
         public async Task<List<DayBankChequeRow>> GetDayBankChequeAsync(DateTime from, DateTime to, int locationId, int? terminalId, int? payType, int? status)
         {
+            await AutoReceiveBankChequeAsync(locationId);
             return await Database.SqlQueryRaw<DayBankChequeRow>(
                 "EXEC dbo.z_sp_DayReportBankCheque @From = @From, @To = @To, @LocationId = @LocationId, @TerminalId = @TerminalId, @PayType = @PayType, @Status = @Status",
                 new SqlParameter("@From", SqlDbType.Date) { Value = from.Date },
@@ -75,13 +76,17 @@ namespace ItemApi.Data
 
         // ---- customer payments and balances (U082) ----
 
-        public Task<List<BankChequeBalance>> GetBankChequeBalancesAsync(int locationId) =>
-            Database.SqlQueryRaw<BankChequeBalance>("EXEC dbo.z_sp_BankChequeBalances @LocationId = @LocationId",
+        public async Task<List<BankChequeBalance>> GetBankChequeBalancesAsync(int locationId)
+        {
+            await AutoReceiveBankChequeAsync(locationId);
+            return await Database.SqlQueryRaw<BankChequeBalance>("EXEC dbo.z_sp_BankChequeBalances @LocationId = @LocationId",
                 new SqlParameter("@LocationId", locationId)).ToListAsync();
+        }
 
         // the customer's pending lines (oldest first) and payments (newest first)
         public async Task<BankChequeAccount> GetBankChequeAccountAsync(int customerId, int locationId)
         {
+            await AutoReceiveBankChequeAsync(locationId);
             var bills = await Database.SqlQueryRaw<BankChequeAccountBill>(
                 "EXEC dbo.z_sp_BankChequeAccountBills @CustomerId = @CustomerId, @LocationId = @LocationId",
                 new SqlParameter("@CustomerId", customerId), new SqlParameter("@LocationId", locationId)).ToListAsync();
@@ -135,11 +140,23 @@ namespace ItemApi.Data
                 new SqlParameter("@LocationId", locationId)).ToListAsync();
 
         // the till's lines: Z zNo (any status) + its earlier lines still pending (U060)
-        public Task<List<TillBankChequeLine>> GetTillBankChequeAsync(int terminalId, int? zNo) =>
-            Database.SqlQueryRaw<TillBankChequeLine>(
+        public async Task<List<TillBankChequeLine>> GetTillBankChequeAsync(int terminalId, int? zNo)
+        {
+            await AutoReceiveBankChequeAsync(null, terminalId);
+            return await Database.SqlQueryRaw<TillBankChequeLine>(
                 "EXEC dbo.z_sp_TillBankCheque @TerminalId = @TerminalId, @ZNo = @ZNo",
                 new SqlParameter("@TerminalId", terminalId),
                 new SqlParameter("@ZNo", SqlDbType.Int) { Value = (object?)zNo ?? DBNull.Value }).ToListAsync();
+        }
+
+        // U086: the bank transfer / cheque lines of customers with AutoReceive (own use, no money comes) are marked
+        // received before the status is read. A db without U086: nothing happens.
+        private Task AutoReceiveBankChequeAsync(int? locationId, int? terminalId = null) =>
+            Database.ExecuteSqlRawAsync(
+                "IF OBJECT_ID(N'dbo.z_sp_BankChequeAutoReceive', 'P') IS NOT NULL " +
+                "EXEC dbo.z_sp_BankChequeAutoReceive @LocationId = @LocationId, @TerminalId = @TerminalId",
+                new SqlParameter("@LocationId", SqlDbType.Int) { Value = (object?)locationId ?? DBNull.Value },
+                new SqlParameter("@TerminalId", SqlDbType.Int) { Value = (object?)terminalId ?? DBNull.Value });
 
         // the till marks its lines (by bill no) received / back to pending (U060) → lines changed
         public async Task<int> SetTillBankChequeStatusAsync(TillBankChequeStatusRequest req)

@@ -411,6 +411,69 @@ namespace ItemApi.Data
             return rows.First();
         }
 
+        // Items > Price link cleanup: all active links with their stock and sales (the reason is worked out in C#)
+        public async Task<PriceLinkReview> GetPriceLinkReviewAsync(int locationId, int days)
+        {
+            var rows = await Database.SqlQueryRaw<PriceLinkReviewRow>(@"
+                ;WITH Links AS (
+                    SELECT PriceLinkId, ItemId, RetailPrice, CostPrice, CDate
+                    FROM dbo.z_tb_ItemPriceLink WHERE LocationId = @LocationId AND Status = 1),
+                Sales AS (
+                    SELECT s.ItemId, s.UnitPrice, COUNT(*) AS Lines, MAX(h.InvDate) AS LastSold
+                    FROM dbo.z_tb_SalesInvoice h
+                    JOIN dbo.z_tb_SalesInvoiceItem s ON s.InvoiceId = h.InvoiceId
+                    WHERE h.LocationId = @LocationId AND h.Status = 1 AND h.InvType = 1 AND h.InvDate >= @From
+                      AND EXISTS (SELECT 1 FROM Links l WHERE l.ItemId = s.ItemId)
+                    GROUP BY s.ItemId, s.UnitPrice),
+                ItemSales AS (SELECT ItemId, SUM(Lines) AS Lines FROM Sales GROUP BY ItemId),
+                PriceStock AS (
+                    SELECT PriceLinkId, SUM(Qty) AS Qty FROM dbo.z_tb_StockBatch
+                    WHERE PriceLinkId IS NOT NULL AND Qty > 0 GROUP BY PriceLinkId)
+                SELECT l.PriceLinkId, l.ItemId, i.RefCode, i.Descrip, i.Status AS ItemStatus,
+                       d.RetailPrice AS NormalPrice, l.RetailPrice AS LinkPrice,
+                       ISNULL(NULLIF(l.CostPrice, 0), d.CostPrice) AS Cost, l.CDate,
+                       ISNULL(b.Qty, 0) AS ItemStock, ISNULL(ps.Qty, 0) AS PriceStock,
+                       sp.LastSold AS LastSoldAtPrice, ISNULL(it.Lines, 0) AS ItemSales
+                FROM Links l
+                JOIN dbo.z_tb_Item i ON i.ItemId = l.ItemId
+                LEFT JOIN dbo.z_tb_ItemDet d ON d.ItemId = l.ItemId AND d.LocationId = @LocationId
+                LEFT JOIN dbo.z_tb_StockBalance b ON b.ItemId = l.ItemId AND b.LocationId = @LocationId
+                LEFT JOIN PriceStock ps ON ps.PriceLinkId = l.PriceLinkId
+                LEFT JOIN Sales sp ON sp.ItemId = l.ItemId AND sp.UnitPrice = l.RetailPrice
+                LEFT JOIN ItemSales it ON it.ItemId = l.ItemId
+                ORDER BY i.Descrip, l.ItemId, l.RetailPrice",
+                new SqlParameter("@LocationId", locationId),
+                new SqlParameter("@From", SqlDbType.DateTime) { Value = DateTime.Today.AddDays(-days) }).ToListAsync();
+
+            foreach (var row in rows)
+                row.Reason = PriceLinkReviewRow.ReasonOf(row, DateTime.Today);
+
+            var first = await Database.SqlQueryRaw<DateTime?>(
+                    "SELECT MIN(InvDate) AS Value FROM dbo.z_tb_SalesInvoice WHERE LocationId = @LocationId",
+                    new SqlParameter("@LocationId", locationId)).ToListAsync();
+
+            return new PriceLinkReview { Days = days, SalesFrom = first.FirstOrDefault(), Links = rows };
+        }
+
+        // Many links at once: the same as z_sp_DeletePriceLink (Status 0 + UDate, so the tills drop them), all or nothing.
+        // Returns how many were still active.
+        public async Task<int> DeletePriceLinksAsync(IReadOnlyCollection<int> priceLinkIds, int locationId, int? userId)
+        {
+            await using var tx = await Database.BeginTransactionAsync();
+            var deleted = 0;
+            foreach (var ids in priceLinkIds.Chunk(500))
+            {
+                // the ids are ints: safe to put in the statement
+                var sql = "UPDATE dbo.z_tb_ItemPriceLink SET Status = 0, UDate = GETDATE(), UserId = ISNULL(@UserId, UserId) " +
+                          "WHERE Status = 1 AND LocationId = @LocationId AND PriceLinkId IN (" + string.Join(",", ids) + ")";
+                deleted += await Database.ExecuteSqlRawAsync(sql,
+                    new SqlParameter("@LocationId", locationId),
+                    new SqlParameter("@UserId", SqlDbType.Int) { Value = (object?)userId ?? DBNull.Value });
+            }
+            await tx.CommitAsync();
+            return deleted;
+        }
+
         public async Task DeletePriceLinkAsync(int priceLinkId, int? userId)
         {
             await Database.ExecuteSqlRawAsync(

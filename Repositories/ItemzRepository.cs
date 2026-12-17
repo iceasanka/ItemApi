@@ -101,6 +101,16 @@ namespace ItemApi.Repositories
             await _context.DeletePriceLinkAsync(priceLinkId, userId);
         }
 
+        public async Task<PriceLinkReview> GetPriceLinkReviewAsync(int days)
+        {
+            return await _context.GetPriceLinkReviewAsync(_locationId, days);
+        }
+
+        public async Task<int> DeletePriceLinksAsync(IReadOnlyCollection<int> priceLinkIds, int? userId)
+        {
+            return await _context.DeletePriceLinksAsync(priceLinkIds, _locationId, userId);
+        }
+
         // Changes only the retail price, with the same checks as Item Entry: not above the MRP, the quantity
         // prices stay below it, and not the price of an active price link (the till would list it twice).
         public async Task<string?> UpdateRetailPriceAsync(UpdateRetailPriceRequest request)

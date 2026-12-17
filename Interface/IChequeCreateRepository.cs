@@ -12,7 +12,7 @@ namespace ItemApi.Interface
 
         Task<List<ChequeBillRow>> GetChequeBillsAsync(int chequeId);
 
-        Task<IEnumerable<ChequeCreate>> SearchChequesByDateRangeAsync(DateTime fromDate, DateTime toDate,int? chequeNumber,string? supplierName,decimal? amount);
+        Task<IEnumerable<ChequeCreate>> SearchChequesByDateRangeAsync(DateTime fromDate, DateTime toDate,string? chequeNumber,string? supplierName,decimal? amount);
 
         Task<IEnumerable<ChequeCreate>> GetChequesByPayeeIdAsync(int payeeId);
 

@@ -1504,9 +1504,9 @@ Supplier Ledger page (same change): the supplier search is in the title row, the
 open with **Charts**, the date filter is tighter.
 
 ### 6.34 Cheque planner — can I write this cheque? (back office Payments & Cash → Cheque Planner, 2026-11-05, U048)
-The bank-balance planning that was kept by hand in the Google sheet (tab AsankaTemp), from the database. **Separate
-from the sheet**: the Cheque Writer still writes each cheque to AsankaTemp and Cheque Validate still colours it green
-(`GoogleSheetService`) — the planner neither reads nor writes the sheet.
+The bank-balance planning that was kept by hand in the Google sheet (tab AsankaTemp), from the database. The plan is
+separate from the sheet (the Cheque Writer still writes each cheque to AsankaTemp and Cheque Validate still colours it
+green); the only thing the planner writes there is the Account Balance column (6.42).
 - **Money in per day** (`z_sp_ChequePlanDays`): a day with Z reports (the tills have balanced) uses the real figures —
   **cash in hand** = cash sales + paid in − paid out of its Zs (the opening float is not counted), **card** = card
   sales, **bank** = bank transfers. A day with no Z yet uses its own expected takings (`z_tb_CashPlanDay`, e.g. a Poya
@@ -1740,6 +1740,37 @@ the server. The address changes every time the tunnel starts, so each new link g
 - Limits of a quick tunnel: no uptime promise, 200 requests at a time, no server-sent events (the home page's live sales
   use WebSockets - they work). A fixed address needs a named tunnel with an own domain on Cloudflare.
 
+### 6.41 Salary upgrade - fixed salary with leave days, pay slips, attendance, advance at the till (2026-12-18, U088)
+
+Scripts: `Updates/U088_BackOffice_SalaryUpgrade.sql` (back office; full script `58_BackOffice_Salary.sql`) and
+`Updates/U088_Till_SalaryAdvance.sql` (each till; also in `02_FrontCashier_zf.sql`).
+
+- **Employees**: phone (WhatsApp), bank, branch, account number and account name (printed on the pay slip), and an own
+  leave rule (pay method, allowed leave days, deduction per extra day; blank = Salary Config).
+- **Fixed basic salary** (`Service/SalaryCalculationService.cs`, Salary Config "Basic salary is"): the whole basic, less
+  (leave days - allowed days, default 4) x deduction per day (employee, else config, else basic / days of the month).
+  A leave day = marked absent, or a past day with no attendance; holidays are not leave. Joined during the month: basic
+  from the join date (or first attendance). No day present: no basic. Months before `z_tb_SalaryConfig.FixedFrom` (the
+  month the script was run) are still worked out by days present. ByShop, attendance bonus (lost by any day marked
+  absent), OT, holiday pay and target bonus are as before.
+- **Pay slip**: Draft is worked out again every time the page loads; **Finalise** fixes it (Reopen = Draft again).
+  Finalise takes the advances (`z_tb_SalaryAdvance.PayslipId`; such an advance cannot be deleted); an advance recorded
+  for a month after it was finalised goes off the next pay slip. Print: A4 (two a page) or 80 mm slips on the bill
+  printer. **Send to salary admin** (all of the month final): one PDF with the bank transfer list and every slip, to
+  `Salary.AdminPhone` (Settings > Salary). **Send to employees**: each final slip to the employee's own phone. Both use
+  the WhatsApp sender.
+- **Attendance**: one day (all employees), month sheet or one employee's calendar; a day is present, absent or not
+  marked; "Mark all" per employee fills the unmarked days from the join date to today (not holidays).
+  **Home page popup** while an active employee is not marked today; `Salary.AttendancePopup` switches it off (meant
+  until a time attendance device is used).
+- **Salary advance at the till** (billing page: F12 > Salary advance, or Paid Out > Salary advance): a Paid Out (same
+  PIN and drawer-cash rules, slip with a signature line) with the reason `Salary advance - <name>`, saved with
+  `zf_tb_SalaryAdvance` in one transaction. The till sends it to `POST api/Sync/SalaryAdvances` (once each, by terminal,
+  paid out number and time), which adds it to Salary > Advances. Names come from `GET api/Sync/SalaryEmployees` (id and
+  name only) with the other downloads. A paid out that is an advance cannot be deleted in Reports > Paid in / Paid out:
+  delete the advance in Salary > Advances first.
+- Salary settings (`Salary.*`) are not sent to the tills.
+
 ---
 
 ## 7. Status values
@@ -1788,3 +1819,21 @@ the server. The address changes every time the tunnel starts, so each new link g
 - `zf_` script + scenario on a throw-away database (created and dropped).
 - Every new API endpoint called against a running build; test rows removed afterwards and
   `ADJNO` reset to 0. The stock tables on easyway are empty.
+
+### 6.42 Cheque sheet — days with no Z, and Account Balance from the bank (2026-12-18, no database change)
+**Days the tills did not balance.** Their money is in a later Z, so their average in the sheet counted it twice. After
+every Z upload, each day with no Z between the first and the latest Z of the last 45 days gets Avg_Cash `0` and an
+empty Card (`GetNotBalancedDaysAsync` + `ClearEstimatesAsync`). A day with a card figure is left alone (balanced or
+typed in by hand). If the late day's own Z arrives afterwards, its real figures are written as usual.
+
+**Account Balance.** The sheet's own formulas started each month from an empty cell and skipped day 1. Now saving a
+bank balance typed today on the Cheque Planner (`PUT api/ChequePlanner/config` → `{ ok, sheetTo, sheetError }`) writes
+column V:
+- today's row: bank balance − written cheques of earlier days not debited (last `OverdueDays`) + today's debited
+  cheques, `+U` (Day Balance) — or `−T` (cheques only) when today's takings are already in the bank;
+- every later row: `=V{day before}+U{row}`, across the month blocks that follow on.
+
+Rows before today are not changed. The formulas follow the sheet, so cheques and takings entered later count. **Planned**
+cheques and the planner's per-day expected takings are not in the sheet, so "Coming bank" can differ by those. Save the
+bank balance again the next day to start from the new figure. A Google error never fails the save (the page warns).
+Columns T, U, V must keep the headers `Chq Amount`, `Day Balance`, `Account Balance`.

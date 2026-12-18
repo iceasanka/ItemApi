@@ -46,6 +46,32 @@ namespace ItemApi.Models
         [JsonPropertyName("isTargetBonusEnabledOverride")]
         public bool? IsTargetBonusEnabledOverride { get; set; }
 
+        // U088: contact and bank details (printed on the pay slip, sent to the salary admin)
+        [JsonPropertyName("phone")]
+        public string? Phone { get; set; }
+
+        [JsonPropertyName("bankName")]
+        public string? BankName { get; set; }
+
+        [JsonPropertyName("bankBranch")]
+        public string? BankBranch { get; set; }
+
+        [JsonPropertyName("bankAccountNo")]
+        public string? BankAccountNo { get; set; }
+
+        [JsonPropertyName("bankAccountName")]
+        public string? BankAccountName { get; set; }
+
+        // U088: own leave rule. Null = as SalaryConfig. PayMethod: "Fixed" or "Days" (see SalaryConfig).
+        [JsonPropertyName("payMethodOverride")]
+        public string? PayMethodOverride { get; set; }
+
+        [JsonPropertyName("allowedLeaveDaysOverride")]
+        public int? AllowedLeaveDaysOverride { get; set; }
+
+        [JsonPropertyName("leaveDeductionOverride")]
+        public decimal? LeaveDeductionOverride { get; set; }
+
         [JsonPropertyName("createdDate")]
         public DateTime CreatedDate { get; set; } = DateTime.Now;
     }

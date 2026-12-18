@@ -1,6 +1,7 @@
 using ItemApi.Data;
 using ItemApi.Interface;
 using ItemApi.Models;
+using ItemApi.Service;
 using Microsoft.Extensions.Options;
 
 namespace ItemApi.Repositories
@@ -12,10 +13,12 @@ namespace ItemApi.Repositories
         private const int MaxDays = 400;
         private readonly AppDbContext _context;
         private readonly int _locationId;
+        private readonly IGoogleSheetService _sheet;
 
-        public ChequePlannerRepository(AppDbContext context, IOptions<AppSettings> appSettings)
+        public ChequePlannerRepository(AppDbContext context, IOptions<AppSettings> appSettings, IGoogleSheetService sheet)
         {
             _context = context;
+            _sheet = sheet;
             _locationId = appSettings.Value.LocationId;
         }
 
@@ -70,6 +73,26 @@ namespace ItemApi.Repositories
             if (c.OverdueDays < 0 || c.OverdueDays > 365)
                 throw new ChequePlanException("Look back 0 to 365 days for cheques not debited.");
             return _context.SaveChequePlanConfigAsync(c);
+        }
+
+        // The cheque sheet's Account Balance from the bank balance typed today. Today = that balance - written cheques
+        // of earlier days the bank has not debited + today's takings (when not banked yet) - today's cheques not
+        // debited; the days after follow by formulas in the sheet. Planned cheques are not in the sheet.
+        // Returns the last day written; null = nothing to do (no balance typed today).
+        public async Task<DateTime?> UpdateSheetBalanceAsync()
+        {
+            var config = await _context.GetChequePlanConfigAsync();
+            var today = DateTime.Today;
+            if (config.BankBalance is not decimal bank || config.BankBalanceAt?.Date != today)
+                return null;
+
+            var written = (await _context.GetChequePlanChequesAsync(today, today, today.AddDays(-Math.Max(0, config.OverdueDays))))
+                .Where(c => c.Source == 1).ToList();
+            // the sheet's row of today takes off all of today's cheques, so the debited ones go back in
+            var opening = bank - written.Where(c => c.PlanDate.Date < today && !c.IsDebited).Sum(c => c.Amount)
+                               + written.Where(c => c.PlanDate.Date == today && c.IsDebited).Sum(c => c.Amount);
+            return await _sheet.UpdateAccountBalanceAsync(today, opening, config.TodayNotBanked)
+                ?? throw new ChequePlanException($"The Google sheet has no row for {today:dd MMM yyyy}.");
         }
 
         public Task SaveDayAsync(DateTime date, ChequePlanDaySave d)

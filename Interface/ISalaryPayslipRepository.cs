@@ -6,6 +6,5 @@ namespace ItemApi.Interface
     {
         Task<List<SalaryPayslip>> GetByMonthAsync(int month, int year);
         Task<SalaryPayslip?> GetByEmployeeAndMonthAsync(int employeeId, int month, int year);
-        Task UpsertAsync(SalaryPayslip payslip);
     }
 }

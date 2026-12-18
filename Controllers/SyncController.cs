@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Serilog;
 
 namespace ItemApi.Controllers
@@ -379,6 +380,79 @@ namespace ItemApi.Controllers
             }
         }
 
+        // GET: api/Sync/SalaryEmployees?terminalId=1 — active employees (id and name only) for the till's "Salary
+        // advance" paid out, the whole list every download (till db U088)
+        [AllowAnonymous]
+        [HttpGet("SalaryEmployees")]
+        public async Task<IActionResult> SalaryEmployees([FromQuery] int terminalId, [FromServices] ItemApi.Data.AppDbContext db)
+        {
+            try
+            {
+                return Ok(await db.SalaryEmployees.AsNoTracking()
+                    .Where(e => e.Status == "Active")
+                    .OrderBy(e => e.EmployeeName)
+                    .Select(e => new SyncSalaryEmployee { EmployeeId = e.EmployeeId, EmployeeName = e.EmployeeName })
+                    .ToListAsync());
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
+        // POST: api/Sync/SalaryAdvances { terminalId, rows: [{ moveId, employeeId, amount, cashierId, createdAt }] } —
+        // advances paid out at a till go into Salary > Advances, once each (a resend is skipped; the same MoveId with
+        // another time is a reset till db = a new one) → { saved: [moveId] }. A row not in saved stays on the till.
+        [AllowAnonymous]
+        [HttpPost("SalaryAdvances")]
+        public async Task<IActionResult> SalaryAdvances([FromBody] SyncSalaryAdvanceBatch batch, [FromServices] ItemApi.Data.AppDbContext db)
+        {
+            if (batch == null || batch.TerminalId <= 0)
+                return BadRequest(new { message = "TerminalId is required." });
+            try
+            {
+                if (!await db.Terminals.AnyAsync(t => t.TerminalId == batch.TerminalId && t.Status == 1))
+                    return BadRequest(new { message = "Terminal is not registered or is disabled." });
+
+                var result = new SyncSalaryAdvanceResult();
+                foreach (var row in batch.Rows.Where(r => r.Amount > 0))
+                {
+                    var from = row.CreatedAt.AddSeconds(-1);
+                    var to = row.CreatedAt.AddSeconds(1);
+                    var known = await db.SalaryAdvances.AnyAsync(a => a.TerminalId == batch.TerminalId && a.MoveId == row.MoveId
+                        && a.TillCreatedAt >= from && a.TillCreatedAt <= to);
+                    if (!known)
+                    {
+                        if (!await db.SalaryEmployees.AnyAsync(e => e.EmployeeId == row.EmployeeId))
+                        {
+                            Serilog.Log.Warning("Till {TerminalId} salary advance {MoveId}: employee {EmployeeId} not found",
+                                batch.TerminalId, row.MoveId, row.EmployeeId);
+                            continue;
+                        }
+                        var cashier = row.CashierId?.Length > 20 ? row.CashierId[..20] : row.CashierId;
+                        db.SalaryAdvances.Add(new SalaryAdvance
+                        {
+                            EmployeeId = row.EmployeeId,
+                            AdvanceDate = row.CreatedAt.Date,
+                            Amount = row.Amount,
+                            Remarks = $"Till {batch.TerminalId} paid out {row.MoveId}" + (string.IsNullOrEmpty(cashier) ? "" : $" by {cashier}"),
+                            TerminalId = batch.TerminalId,
+                            MoveId = row.MoveId,
+                            CashierId = cashier,
+                            TillCreatedAt = row.CreatedAt,
+                        });
+                        await db.SaveChangesAsync();
+                    }
+                    result.Saved.Add(row.MoveId);
+                }
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "Internal Server Error", error = ex.Message });
+            }
+        }
+
         // GET: api/Sync/TillPayRequests?terminalId=1 — supplier payments this till may pay now (waiting, for it or any
         // till), the whole list every download (U032)
         [AllowAnonymous]
@@ -573,11 +647,17 @@ namespace ItemApi.Controllers
             var sp = scope.ServiceProvider;
             var db = sp.GetRequiredService<ItemApi.Data.AppDbContext>();
             var locationId = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AppSettings>>().Value.LocationId;
+            var sheet = sp.GetRequiredService<ItemApi.Service.IGoogleSheetService>();
             var t = await db.GetDayTakingsAsync(day, locationId);
             if (t.ZCount == 0 && !clearIfNone)
                 return "no Z - not changed";
-            bool done = await sp.GetRequiredService<ItemApi.Service.IGoogleSheetService>()
-                .UpdateDayTakingsAsync(day, t.BankCash, t.Card);
+            bool done = await sheet.UpdateDayTakingsAsync(day, t.BankCash, t.Card);
+
+            // earlier days the tills did not balance still hold the average: their money is in a later Z
+            var cleared = await sheet.ClearEstimatesAsync(await db.GetNotBalancedDaysAsync(locationId));
+            if (cleared.Count > 0)
+                Log.Information($"Takings sheet: average cleared on days with no Z: {string.Join(", ", cleared.Select(d => d.ToString("yyyy-MM-dd")))}");
+
             var what = $"Avg_Cash {t.BankCash:N2} ({t.SlipZCount} of {t.ZCount} Z from a cash slip, {t.CountedZCount} counted on the till), Card {t.Card:N2}";
             if (done)
                 Log.Information($"Takings sheet {day:yyyy-MM-dd}: {what}");

@@ -47,9 +47,11 @@ namespace ItemApi.Controllers
                     return BadRequest(new { message = @"Type the full folder path, e.g. D:\Backup or \\server\share\backup." });
                 // the numbers the till balance reports go to (U078)
                 // ... and the number the remote access link goes to (U084)
+                // ... and the salary admin's number (U088)
                 if ((string.Equals(key, WaZSlipService.Phone1Key, StringComparison.OrdinalIgnoreCase)
                      || string.Equals(key, WaZSlipService.Phone2Key, StringComparison.OrdinalIgnoreCase)
-                     || string.Equals(key, RemoteAccessService.PhoneKey, StringComparison.OrdinalIgnoreCase))
+                     || string.Equals(key, RemoteAccessService.PhoneKey, StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(key, SalaryPayslipController.AdminPhoneKey, StringComparison.OrdinalIgnoreCase))
                     && !string.IsNullOrEmpty(value) && WaZSlipService.Normalize(value) == null)
                     return BadRequest(new { message = $"'{value}' is not a phone number. Type it like 077 123 4567." });
                 // the group they go to: "<group id>|<name>" (U079)

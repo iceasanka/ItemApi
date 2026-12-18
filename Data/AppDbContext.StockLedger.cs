@@ -285,6 +285,23 @@ namespace ItemApi.Data
                 new SqlParameter("@LocationId", locationId),
                 new SqlParameter("@Day", SqlDbType.Date) { Value = day.Date });
 
+        // Days with no Z between the first and the latest Z of the last 45 days: the tills did not balance them, so
+        // their money is in a later Z (the cheque sheet's average for them has to go).
+        public async Task<List<DateTime>> GetNotBalancedDaysAsync(int locationId)
+        {
+            var balanced = (await Database.SqlQueryRaw<DateTime>(
+                "SELECT DISTINCT CAST(BusinessDate AS DATETIME) AS Value FROM dbo.z_tb_ZReport " +
+                "WHERE LocationId = @LocationId AND BusinessDate >= @From AND BusinessDate <= @Today",
+                new SqlParameter("@LocationId", locationId),
+                new SqlParameter("@From", SqlDbType.Date) { Value = DateTime.Today.AddDays(-45) },
+                new SqlParameter("@Today", SqlDbType.Date) { Value = DateTime.Today }).ToListAsync()).ToHashSet();
+            if (balanced.Count == 0)
+                return new List<DateTime>();
+            var first = balanced.Min();
+            return Enumerable.Range(0, (balanced.Max() - first).Days).Select(i => first.AddDays(i))
+                .Where(d => !balanced.Contains(d)).ToList();
+        }
+
         // the same for one Z (WhatsApp message, U080)
         public Task<DayTakings> GetZTakingsAsync(int terminalId, int zNo) =>
             TakingsAsync("z.TerminalId = @TerminalId AND z.ZNo = @ZNo",

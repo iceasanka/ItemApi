@@ -112,6 +112,7 @@ BEGIN TRY
     TRUNCATE TABLE dbo.zf_tb_ZReport;
     TRUNCATE TABLE dbo.zf_tb_DrawerLog;
     TRUNCATE TABLE dbo.zf_tb_CashMovement;
+    IF OBJECT_ID(N'dbo.zf_tb_SalaryAdvance', 'U') IS NOT NULL TRUNCATE TABLE dbo.zf_tb_SalaryAdvance;   -- U088
     UPDATE dbo.zf_tb_Config SET LastInvoiceSeq = 0 WHERE Id = 1;
     EXEC dbo.zf_sp_SetupTerminal $(TerminalId), '$(TerminalCode)', @LocationId, @ApiBaseUrl;
     COMMIT TRANSACTION;

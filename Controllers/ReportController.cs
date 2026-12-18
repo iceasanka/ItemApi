@@ -6,6 +6,7 @@ using ItemApi.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 
 namespace ItemApi.Controllers
 {
@@ -79,6 +80,9 @@ namespace ItemApi.Controllers
                     await Task.Delay(1000);   // slows guessing
                     return BadRequest(new { message = "Wrong password." });
                 }
+                // U088: a paid out that is a salary advance goes only after the advance (else it is deducted but not paid)
+                if (await _db.SalaryAdvances.AnyAsync(a => a.TerminalId == req.TerminalId && a.MoveId == req.MoveId))
+                    return BadRequest(new { message = "This paid out is a salary advance. Delete the advance in Salary > Advances first." });
                 await _db.DeleteCashMoveAsync(req.TerminalId, req.MoveId, User.CurrentUserId());
                 Serilog.Log.Information("Paid in / out deleted: till {TerminalId}, move {MoveId}, {Who}", req.TerminalId, req.MoveId, Who());
                 return Ok(new { message = "Deleted." });

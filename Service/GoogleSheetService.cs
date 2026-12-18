@@ -6,6 +6,7 @@
     using Google.Apis.Sheets.v4.Data;
     using ItemApi.Models;
     using Microsoft.Extensions.Options;
+    using System.Globalization;
 
     public class GoogleSheetService : IGoogleSheetService
     {
@@ -161,6 +162,96 @@
             update.ValueInputOption = SpreadsheetsResource.ValuesResource.UpdateRequest.ValueInputOptionEnum.USERENTERED;
             await update.ExecuteAsync();
             return true;
+        }
+
+        public async Task<List<DateTime>> ClearEstimatesAsync(IReadOnlyCollection<DateTime> days)
+        {
+            var cleared = new List<DateTime>();
+            if (days.Count == 0)
+                return cleared;
+
+            var wanted = days.Select(d => d.Date).ToHashSet();
+            var rows = await ReadRowsAsync();
+            var data = new List<ValueRange>();
+            foreach (var day in DayRows(rows))
+            {
+                // an estimate has no card figure; a day with one was balanced or typed in by hand
+                if (!wanted.Contains(day.Date) || Number(rows[day.Row], 2) is null or 0 || Number(rows[day.Row], 3) != 0)
+                    continue;
+                data.Add(Cells($"C{day.Row + 1}:D{day.Row + 1}", 0, ""));
+                cleared.Add(day.Date);
+            }
+            await WriteAsync(data);
+            return cleared;
+        }
+
+        public async Task<DateTime?> UpdateAccountBalanceAsync(DateTime from, decimal opening, bool addTakings)
+        {
+            var rows = await ReadRowsAsync();
+            var data = new List<ValueRange>();
+            var next = from.Date;
+            int previous = 0; // sheet row number of the day before, 0 = the first day
+            foreach (var day in DayRows(rows).Where(d => d.Date >= from.Date))
+            {
+                // stop at a gap in the months, or where the columns are not the ones expected (T, U, V)
+                if (day.Date != next || !Is(rows[day.Header], 19, "Chq Amount") || !Is(rows[day.Header], 20, "Day Balance")
+                    || !Is(rows[day.Header], 21, "Account Balance"))
+                    break;
+                int row = day.Row + 1;
+                var formula = previous > 0 ? $"=V{previous}+U{row}"
+                    : $"={opening.ToString("0.00", CultureInfo.InvariantCulture)}{(addTakings ? "+U" : "-T")}{row}";
+                data.Add(Cells($"V{row}", formula));
+                previous = row;
+                next = next.AddDays(1);
+            }
+            await WriteAsync(data);
+            return data.Count == 0 ? null : next.AddDays(-1);
+        }
+
+        private async Task<IList<IList<object>>> ReadRowsAsync() =>
+            (await _service.Spreadsheets.Values.Get(_spreadsheetId, $"{_sheetName}!A1:V2000").ExecuteAsync()).Values
+            ?? new List<IList<object>>();
+
+        // Month blocks: column A = the month's date, the next row = the headers, then one row per day (B = day number).
+        // Row and Header are 0-based.
+        private static IEnumerable<(DateTime Date, int Row, int Header)> DayRows(IList<IList<object>> rows)
+        {
+            DateTime? month = null;
+            int header = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Count > 0 && DateTime.TryParse(rows[i][0]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var m))
+                {
+                    month = new DateTime(m.Year, m.Month, 1);
+                    header = i + 1;
+                }
+                else if (month is DateTime first && i > header && rows[i].Count > 1 && int.TryParse(rows[i][1]?.ToString(), out var day)
+                         && day >= 1 && day <= DateTime.DaysInMonth(first.Year, first.Month))
+                    yield return (first.AddDays(day - 1), i, header);
+            }
+        }
+
+        // an empty cell = 0, a cell with words = null
+        private static decimal? Number(IList<object> row, int column)
+        {
+            var text = row.Count > column ? row[column]?.ToString() : null;
+            if (string.IsNullOrWhiteSpace(text))
+                return 0;
+            return decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value) ? value : null;
+        }
+
+        private static bool Is(IList<object> row, int column, string text) =>
+            row.Count > column && string.Equals(row[column]?.ToString()?.Trim(), text, StringComparison.OrdinalIgnoreCase);
+
+        private ValueRange Cells(string cells, params object[] values) =>
+            new() { Range = $"{_sheetName}!{cells}", Values = new List<IList<object>> { values.ToList() } };
+
+        private async Task WriteAsync(List<ValueRange> data)
+        {
+            if (data.Count == 0)
+                return;
+            var body = new BatchUpdateValuesRequest { ValueInputOption = "USER_ENTERED", Data = data };
+            await _service.Spreadsheets.Values.BatchUpdate(body, _spreadsheetId).ExecuteAsync();
         }
 
         // Helper method to update a single cell

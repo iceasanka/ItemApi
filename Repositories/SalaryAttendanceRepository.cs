@@ -54,6 +54,7 @@ namespace ItemApi.Repositories
 
                 if (existing == null)
                 {
+                    entry.AttendanceId = 0;
                     await _context.SalaryAttendances.AddAsync(entry);
                 }
                 else
@@ -62,6 +63,21 @@ namespace ItemApi.Repositories
                     existing.OtHours = entry.OtHours;
                     existing.IsMercantileHoliday = entry.IsMercantileHoliday;
                 }
+            }
+
+            await _context.SaveChangesAsync();
+        }
+
+        public async Task DeleteAsync(IEnumerable<SalaryAttendance> entries)
+        {
+            foreach (var entry in entries)
+            {
+                var day = entry.AttendanceDate.Date;
+                var next = day.AddDays(1);
+                var rows = await _context.SalaryAttendances
+                    .Where(a => a.EmployeeId == entry.EmployeeId && a.AttendanceDate >= day && a.AttendanceDate < next)
+                    .ToListAsync();
+                _context.SalaryAttendances.RemoveRange(rows);
             }
 
             await _context.SaveChangesAsync();

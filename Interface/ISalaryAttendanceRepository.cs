@@ -10,5 +10,6 @@ namespace ItemApi.Interface
         Task<bool> ExistsAsync(int attendanceId);
         Task SaveBulkAsync(IEnumerable<SalaryAttendance> entries);
         Task UpdateAsync(SalaryAttendance entry);
+        Task DeleteAsync(IEnumerable<SalaryAttendance> entries);
     }
 }

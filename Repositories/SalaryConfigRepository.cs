@@ -32,6 +32,11 @@ namespace ItemApi.Repositories
             existing.MhOtRate = config.MhOtRate;
             existing.TargetBonus = config.TargetBonus;
             existing.IsTargetBonusEnabled = config.IsTargetBonusEnabled;
+            existing.PayMethod = config.PayMethod;
+            existing.AllowedLeaveDays = config.AllowedLeaveDays;
+            existing.LeaveDeductionPerDay = config.LeaveDeductionPerDay;
+            if (config.FixedFrom != default)
+                existing.FixedFrom = new DateTime(config.FixedFrom.Year, config.FixedFrom.Month, 1);
             existing.ModifiedDate = DateTime.Now;
 
             await _context.SaveChangesAsync();

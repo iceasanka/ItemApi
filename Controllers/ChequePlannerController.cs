@@ -1,11 +1,12 @@
 using ItemApi.Interface;
 using ItemApi.Models;
 using Microsoft.AspNetCore.Mvc;
+using Serilog;
 
 namespace ItemApi.Controllers
 {
-    // Back office Payments & Cash > Cheque Planner (DBScript/28_BackOffice_ChequePlanner.sql, U048). From the database
-    // only - the Google sheet update of the Cheque Writer is a separate process and is not touched here.
+    // Back office Payments & Cash > Cheque Planner (DBScript/28_BackOffice_ChequePlanner.sql, U048). The plan is from
+    // the database; saving the bank balance also writes the Account Balance column of the Google sheet.
     [ApiController]
     [Route("api/[controller]")]
     public class ChequePlannerController : ControllerBase
@@ -20,9 +21,26 @@ namespace ItemApi.Controllers
             Run(async () => (object)await _repo.GetPlanAsync(from, to));
 
         // PUT api/ChequePlanner/config { avgCash, avgCard, keepMin, bankBalance, todayNotBanked, overdueDays }
+        // -> { ok, sheetTo, sheetError }. A bank balance typed today also sets the Google sheet's Account Balance
+        // (sheetTo = last day written); a sheet failure never fails the save.
         [HttpPut("config")]
         public Task<IActionResult> SaveConfig([FromBody] ChequePlanConfigSave config) =>
-            Run(async () => { await _repo.SaveConfigAsync(config); return new { ok = true }; });
+            Run(async () =>
+            {
+                await _repo.SaveConfigAsync(config);
+                DateTime? sheetTo = null;
+                string? sheetError = null;
+                try
+                {
+                    sheetTo = await _repo.UpdateSheetBalanceAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "Google sheet Account Balance not updated");
+                    sheetError = ex.Message;
+                }
+                return new { ok = true, sheetTo, sheetError };
+            });
 
         // PUT api/ChequePlanner/day/2026-11-20 { expectedCash, expectedCard, note } - all empty = back to the average
         [HttpPut("day/{date}")]

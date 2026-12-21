@@ -955,6 +955,12 @@ Windows printer driver — the Pegasus as before, or an A4 laser with sheets of 
   landscape turn); a font not on the server is a 400. A part with nothing to show on a label (no discount, item code off …) is left out; "Back to automatic" = NULL.
   Every part must be on the label (400). The dialog's print preview is the server drawing of the unsaved layout.
 - Price labels page: click a line → that item's label alone (`Price/Preview?one=true`) above the page preview.
+- Reports > Discount items > Discount set on items (2026-12-21): tick items → **Price labels** adds them to the Price
+  labels list (1 label each; "No discount" items as a plain price label; items already listed stay as they are).
+- One cut per list (2026-12-21): a receipt printer cuts after every printed page, so with `RowsPerPage = 1` on a roll
+  printer (its driver offers paper ≥ 1 m) all the labels go on one long page, each still its own label height apart.
+  A page is at most 3276 mm (Windows limit), so a longer list is also cut every 3.2 m (93 labels of 35 mm, 32 of
+  100 mm). A4 / sticker printers and sheet layouts print one layout page per printed page, as before.
 - Style per item: `AUTO` (discount label when there is a discount, else price), `PRICE`, `DISCOUNT` (400 when there is
   no discount — the old empty-template case). Amount wins over % (as old). Amount → "Save Rs x" + "Now Rs y";
   % → "Save x%" without price (as old). Discount more than the price → 400.
@@ -1227,11 +1233,12 @@ ItemApi) = the old behaviour.
 **Settings now**:
 | Key | Scope | Default | What |
 |---|---|---|---|
-| `Till.BillDiscSkipItemDisc` | general | 0 (off) | on: the bill discount % is worked out only on lines WITHOUT an item discount (like NoDiscount items). Example: Rs 1000 no discount + Rs 450 (500 less 10 %) + Rs 200 → 10 % bill discount of 1200 = Rs 120, not of 1650 |
+| `Till.BillDiscSkipItemDisc` | general | 1 | "Bill discount applies to". 1 = only items without a discount: the bill discount % is worked out only on lines WITHOUT an item discount (like NoDiscount items). Example: Rs 1000 no discount + Rs 450 (500 less 10 %) + Rs 200 → 10 % bill discount of 1200 = Rs 120, not of 1650. 0 = all items (the default before U089, 2026-12-21) |
 | `Till.ProfitView` | per user | 1 | the Profit button on the till: 0 hidden, 1 shown - supervisor PIN, 2 shown - no PIN (owners / supervisors) |
 
-**Bill discount rule** lives in the till db: `zf_fn_BillLineCost.InDiscountBase` = 0 for NoDiscount items and, with
-the setting on, lines with an item discount (line `Discount` > 0). The page's base (`POST /bill/profit` →
+**Bill discount rule** lives in the till db: `zf_fn_BillLineCost.InDiscountBase` = 0 for NoDiscount items and, unless
+the setting is 0, lines with an item discount (line `Discount` > 0) and retail lines of an item that has a discount set
+(% or Rs), also when the cost price rule gave that line less or nothing (U089). The page's base (`POST /bill/profit` →
 `discountBase`, `leftOutLines`) and the check in `zf_sp_SaveInvoice` use the same function, so they never differ. The
 discount dialog and the bill show "% of Rs …" when lines are left out. Each sale line keeps it
 (`zf_tb_InvoiceItem.InDiscBase`); a refund (`zf_sp_SaveBillRefund`) or an exchange gives back the bill discount in

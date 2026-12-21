@@ -778,8 +778,9 @@ GO
 --   Profit = Amount - ROUND(Qty * UnitCost, 2); NULL when the cost is unknown (other items, items without a cost).
 --   Amount is after the item discount, so the profit (and the bill discount cap) already counts it.
 --   Unknown-cost lines add nothing to the bill profit, so they never allow a bigger discount.
---   InDiscountBase 0 = the bill discount is not taken off this line: a NoDiscount item, or (setting
---   Till.BillDiscSkipItemDisc = 1) a line that already has an item discount.
+--   InDiscountBase 0 = the bill discount is not taken off this line: a NoDiscount item, or - unless the setting
+--   Till.BillDiscSkipItemDisc is 0 ("All items") - a line with an item discount, or a retail line of an item that
+--   has one set (also when the cost price rule gave it less or nothing).
 --   MaxDiscount: the most item discount the line may have (zf_fn_UnitDiscount; 0 for wholesale / open price /
 --   other items). A line without PriceType counts as retail.
 CREATE FUNCTION dbo.zf_fn_BillLineCost (@Items dbo.zf_tt_InvoiceItem READONLY)
@@ -789,8 +790,10 @@ AS RETURN
            CAST(ROUND(l.Qty * uc.UnitCost, 2) AS DECIMAL(18,2))            AS Cost,
            CAST(l.Amount - ROUND(l.Qty * uc.UnitCost, 2) AS DECIMAL(18,2)) AS Profit,
            CAST(CASE WHEN ISNULL(i.NoDiscount, 0) = 1 THEN 0
-                     WHEN l.Discount > 0 AND EXISTS (SELECT 1 FROM dbo.zf_tb_Setting s
-                                                     WHERE s.SettingKey = 'Till.BillDiscSkipItemDisc' AND s.Value = N'1') THEN 0
+                     WHEN (l.Discount > 0
+                           OR (ISNULL(l.PriceType, 1) <> 2 AND (i.DiscountPercent > 0 OR i.DiscountAmount > 0)))
+                          AND NOT EXISTS (SELECT 1 FROM dbo.zf_tb_Setting s
+                                          WHERE s.SettingKey = 'Till.BillDiscSkipItemDisc' AND s.Value = N'0') THEN 0
                      ELSE 1 END AS BIT)                                     AS InDiscountBase,
            CASE WHEN i.MaxPrice > 0 THEN i.MaxPrice END                     AS MktPrice,
            CAST(CASE WHEN l.ItemId = 0 OR ISNULL(i.OpenPrice, 0) = 1 OR ISNULL(l.PriceType, 1) = 2 THEN 0
@@ -899,7 +902,7 @@ GO
 --   zf_fn_BillLineCost.MaxDiscount (51017). Less is fine (an older page sends 0). Refunds give back what was charged.
 -- Bill discount (sales): never more than the bill's profit (zf_fn_BillLineCost) — 51012. Given as a % →
 --   @DiscountPercent is stored for the receipt and @Discount must be ROUND(base * % / 100, 2), base = the lines
---   with InDiscountBase 1 (not NoDiscount items; with Till.BillDiscSkipItemDisc on, no item discount either).
+--   with InDiscountBase 1 (not NoDiscount items; nor items with an item discount, unless the setting is "All items").
 --   The billing page uses the SAME rule (GET the cap from POST /bill/profit). Each sale line keeps it (InDiscBase),
 --   so a later refund / exchange gives back the bill discount of those lines only.
 -- Refund lines on a sale (U027, Refund on the billing page, no receipt): Qty, Discount and Amount minus, RefLineNum
@@ -1739,8 +1742,8 @@ GO
 -- Same rule as zf_sp_SaveInvoice (zf_fn_BillLineCost). 2 result sets:
 --   lines:  LineNum, UnitCost, Cost, Profit (NULL = cost unknown)
 --   totals: Amount, Cost, Profit (known lines only), UnknownCostLines, DiscountBase,
---           LeftOutLines (lines the bill discount is not taken off: NoDiscount items, item discount lines when
---           Till.BillDiscSkipItemDisc is on), MaxDiscount (= profit, never below 0),
+--           LeftOutLines (lines the bill discount is not taken off: NoDiscount items, and items with an item discount
+--           unless Till.BillDiscSkipItemDisc is 0 = "All items"), MaxDiscount (= profit, never below 0),
 --           MaxDiscountPercent (of DiscountBase, rounded DOWN to 2 decimals)
 CREATE PROCEDURE dbo.zf_sp_GetBillProfit
     @Items dbo.zf_tt_InvoiceItem READONLY

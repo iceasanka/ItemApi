@@ -56,9 +56,9 @@ GO
 DECLARE @s TABLE (SettingKey VARCHAR(50), GroupName NVARCHAR(30), Label NVARCHAR(100), Descrip NVARCHAR(400), Scope INT,
                   ValueType VARCHAR(10), Options NVARCHAR(400), DefaultValue NVARCHAR(200), SortOrder INT);
 INSERT @s VALUES
- ('Till.BillDiscSkipItemDisc', N'Till', N'Bill discount: leave out items with an item discount',
-  N'On: the bill discount % is worked out only on the items without an item discount (like NoDiscount items). Off: on every item except NoDiscount items.',
-  1, 'bool', NULL, N'0', 10),
+ ('Till.BillDiscSkipItemDisc', N'Till', N'Bill discount applies to',
+  N'Only items without a discount: the bill discount % is not worked out on items that have an item discount (% or Rs). All items: on those too. NoDiscount items never get it.',
+  1, 'choice', N'1=Only items without a discount|0=All items', N'1', 10),
  ('Till.ProfitView', N'Till', N'Profit button',
   N'Hidden: no profit button. Shown, PIN needed: a supervisor PIN opens the profit view. Shown, no PIN: it opens without the PIN (owners, supervisors).',
   2, 'choice', N'0=Hidden|1=Shown, PIN needed|2=Shown, no PIN', N'1', 20),

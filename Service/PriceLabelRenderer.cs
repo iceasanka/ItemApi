@@ -73,7 +73,12 @@ namespace ItemApi.Service
             return ms.ToArray();
         }
 
-        // Prints every page; returns the number of pages. Success = the spooler took the job.
+        // the longest page a Windows printer can be asked for (the driver settings hold the length as a short, in 0.1 mm)
+        private const float MaxRollPageMm = 3276f;
+
+        // Prints every label; returns the number of pages sent to the printer. Success = the spooler took the job.
+        // A receipt printer cuts after every page, so on its roll the layout's pages go one under the other on one long
+        // page: cut once, at the end (a longer job: also every 3.2 m).
         public static int Print(string printerName, LabelLayout layout, IList<PriceLabelData?> slots, string docName, bool borders)
         {
             var pages = PageCount(layout, slots.Count);
@@ -88,22 +93,38 @@ namespace ItemApi.Service
             doc.OriginAtMargins = false;
             doc.DefaultPageSettings.Landscape = false;
             doc.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
-            doc.DefaultPageSettings.PaperSize = new PaperSize("Label", Hundredths(w), Hundredths(h));
 
+            // layout pages on one printed page: more than one only for a one-row layout on a receipt roll
+            var together = layout.RowsPerPage == 1 && IsReceiptRoll(doc.PrinterSettings)
+                ? Math.Clamp((int)(MaxRollPageMm / h), 1, Math.Max(1, pages))
+                : 1;
             var page = 0;
+            var sheets = 0;
+            // each printed page only as long as what is left, so no blank paper comes out after the last label
+            doc.QueryPageSettings += (_, e) =>
+                e.PageSettings.PaperSize = new PaperSize("Label", Hundredths(w),
+                    Hundredths(h * Math.Clamp(pages - page, 1, together)));
             doc.PrintPage += (_, e) =>
             {
                 var g = e.Graphics!;
                 g.PageUnit = GraphicsUnit.Millimeter;
                 // the driver puts 0,0 at the printable area — move back to the paper's corner
                 g.TranslateTransform(-e.PageSettings.HardMarginX * 0.254f, -e.PageSettings.HardMarginY * 0.254f);
-                DrawPage(g, layout, slots, page, borders);
-                page++;
+                for (var i = 0; i < together && page < pages; i++, page++)
+                {
+                    DrawPage(g, layout, slots, page, borders);
+                    g.TranslateTransform(0, h);
+                }
+                sheets++;
                 e.HasMorePages = page < pages;
             };
             doc.Print();
-            return pages;
+            return sheets;
         }
+
+        // receipt printers offer paper of a metre and more (a roll); A4 and sticker printers only their sheet / label sizes
+        private static bool IsReceiptRoll(PrinterSettings printer) =>
+            printer.PaperSizes.Cast<PaperSize>().Any(p => p.Height >= Hundredths(1000));
 
         // The font must be on the server, or Windows quietly uses another one (Sinhala would print as boxes)
         public static bool FontExists(string name)
